@@ -25,6 +25,8 @@ class WalletNotifications extends Page
 
     public string $testEmail = '';
 
+    public ?int $selectedBranchId = null;
+
     public static function canAccess(): bool
     {
         return auth()->user()?->hasAnyRole(['Super Admin', 'Shop Owner', 'Branch Manager']) ?? false;
@@ -45,6 +47,50 @@ class WalletNotifications extends Page
         $tenant = Filament::getTenant();
         $this->titleText = $tenant ? $tenant->name : 'ThreeDigits Loyalty';
         $this->testEmail = (string) (auth()->user()?->email ?? '');
+        if ($tenant) {
+            $this->selectedBranchId = Branch::where('shop_id', $tenant->id)
+                ->where('status', 'active')
+                ->value('id');
+        }
+    }
+
+    public function sendLocationNotification(WalletPassService $walletService): void
+    {
+        $tenant = Filament::getTenant();
+        if (! $tenant) {
+            return;
+        }
+
+        $branch = $this->selectedBranchId
+            ? Branch::where('shop_id', $tenant->id)->find($this->selectedBranchId)
+            : null;
+
+        $res = $walletService->sendNearbyBranchAlert($tenant, $branch);
+        $isAr = app()->getLocale() === 'ar';
+
+        $appleDevices = WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScopes()->where('shop_id', $tenant->id))->count();
+
+        if ($res['cards'] > 0 && $appleDevices === 0 && $res['google_sent'] === 0) {
+            Notification::make()
+                ->title($isAr
+                    ? "تم تحديث رسالة القرب ({$res['message']}) على {$res['cards']} بطاقة"
+                    : "Updated nearby message ({$res['message']}) on {$res['cards']} cards")
+                ->body($isAr
+                    ? 'ملاحظة: لا يوجد جهاز iPhone مسجّل بعد (Apple Wallet Devices = 0). احذف البطاقة القديمة من Apple Wallet وأضفها مرة جديدة من رابط البطاقة ليصل الإشعار فوراً على شاشة القفل.'
+                    : 'Note: 0 iPhones are registered yet. Remove the old pass from Apple Wallet and add it again once from the card URL so your iPhone registers for live Lock Screen alerts.')
+                ->warning()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
+        Notification::make()
+            ->title($isAr
+                ? "تم إرسال إشعار القرب الآن ({$res['message']}) — Apple: {$res['apple_sent']}، Google: {$res['google_sent']}"
+                : "Nearby location notification sent ({$res['message']}) — Apple: {$res['apple_sent']}, Google: {$res['google_sent']}")
+            ->success()
+            ->send();
     }
 
     public function syncBranchLocations(WalletPassService $walletService): void
@@ -199,8 +245,13 @@ class WalletNotifications extends Page
             $pendingJobs = DB::table('jobs')->count();
         }
 
+        $branches = $tenant
+            ? Branch::where('shop_id', $tenant->id)->where('status', 'active')->get()
+            : collect();
+
         return [
             'shop' => $tenant,
+            'branches' => $branches,
             'totalCards' => $totalCards,
             'incompleteCards' => $incompleteCards,
             'appleDevices' => $appleDevices,

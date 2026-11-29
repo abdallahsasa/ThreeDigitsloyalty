@@ -65,35 +65,64 @@
             </div>
         </x-filament::section>
 
-        {{-- Nearby Lock-Screen Geo-Notifications Info + Force Sync --}}
+        {{-- Nearby Lock-Screen Geo-Notifications + Instant Send Button --}}
         <x-filament::section>
             <x-slot name="heading">
                 {{ $isAr ? 'إشعارات القرب من المتجر (Geo-Location)' : 'Nearby Store Lock-Screen Alerts (Geo-Location)' }}
             </x-slot>
-            <p style="margin: 0 0 0.85rem; font-size: 0.9rem; color: #64748b; line-height: 1.7;">
+            <p style="margin: 0 0 1rem; font-size: 0.9rem; color: #64748b; line-height: 1.7;">
                 {{ $isAr
-                    ? 'عند إضافة إحداثيات الموقع (Latitude / Longitude) ورسالة القرب في صفحة الفروع، يظهر اقتراح البطاقة تلقائياً على شاشة قفل العميل فور اقترابه من فرعك (ضمن 100 متر).'
-                    : 'When you add GPS coordinates (Latitude / Longitude) and a nearby message to your branches, Apple Wallet and Google Wallet automatically surface the pass on the lock screen within ~100 meters.' }}
+                    ? 'يعمل تنبيه القرب تلقائياً عند اقتراب العميل من فرعك (ضمن 100 متر)، كما يمكنك الضغط على زر "إرسال إشعار القرب الآن" بالأسفل لإرسال رسالة القرب فوراً كإشعار مباشر على شاشة قفل جميع البطاقات المحفوظة (للاختبار أو لدعوة العملاء القريبين).'
+                    : 'Nearby alerts trigger automatically within ~100m of your branch, and you can also click "Send Location Notification Now" below to immediately push your branch nearby message to all saved Apple Wallet & Google Wallet passes.' }}
             </p>
+
+            @if($branches->count() > 1)
+                <div style="margin-bottom: 0.9rem;">
+                    <label style="display: block; font-size: 0.84rem; font-weight: 700; margin-bottom: 0.35rem;">
+                        {{ $isAr ? 'اختر الفرع لإرسال رسالة القرب الخاصة به:' : 'Select Branch:' }}
+                    </label>
+                    <select wire:model="selectedBranchId"
+                            style="width: 100%; max-width: 380px; padding: 0.6rem 0.85rem; border-radius: 10px; border: 1px solid rgba(148,163,184,0.35); background: transparent;">
+                        @foreach($branches as $b)
+                            <option value="{{ $b->id }}">
+                                {{ $b->name }} — {{ $b->nearby_message ?: ($isAr ? 'رسالة تلقائية' : 'Default message') }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+            @endif
+
             <div style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center;">
-                @if($shop)
-                    <a href="{{ url("/shop/{$shop->id}/branches") }}"
-                       style="display: inline-block; padding: 0.58rem 1.15rem; border-radius: 10px; border: 1px solid rgba(116, 62, 226, 0.4); color: #743EE2; text-decoration: none; font-size: 0.85rem; font-weight: 700;">
-                        {{ $isAr ? 'تعديل مواقع الفروع ورسائل القرب' : 'Configure Branch Locations & Nearby Messages' }}
-                    </a>
-                @endif
+                <button type="button"
+                        wire:click="sendLocationNotification"
+                        wire:loading.attr="disabled"
+                        style="padding: 0.72rem 1.35rem; border-radius: 10px; border: none; background: linear-gradient(135deg, #743EE2, #3B42D5); color: #ffffff; font-size: 0.88rem; font-weight: 800; cursor: pointer;">
+                    <span wire:loading.remove wire:target="sendLocationNotification">
+                        📍 {{ $isAr ? 'إرسال إشعار القرب الآن' : 'Send Location Notification Now' }}
+                    </span>
+                    <span wire:loading wire:target="sendLocationNotification">
+                        {{ $isAr ? 'جاري إرسال إشعار القرب...' : 'Sending Location Alert...' }}
+                    </span>
+                </button>
 
                 <button type="button"
                         wire:click="syncBranchLocations"
                         wire:loading.attr="disabled"
-                        style="padding: 0.6rem 1.15rem; border-radius: 10px; border: none; background: #0f172a; color: #ffffff; font-size: 0.85rem; font-weight: 700; cursor: pointer;">
+                        style="padding: 0.68rem 1.15rem; border-radius: 10px; border: 1px solid rgba(148,163,184,0.35); background: transparent; font-size: 0.84rem; font-weight: 700; cursor: pointer;">
                     <span wire:loading.remove wire:target="syncBranchLocations">
-                        🔄 {{ $isAr ? 'مزامنة المواقع مع البطاقات المحفوظة الآن' : 'Sync Branch Locations to Saved Passes Now' }}
+                        🔄 {{ $isAr ? 'مزامنة إحداثيات GPS فقط' : 'Sync GPS Coordinates Only' }}
                     </span>
                     <span wire:loading wire:target="syncBranchLocations">
                         {{ $isAr ? 'جاري المزامنة...' : 'Syncing...' }}
                     </span>
                 </button>
+
+                @if($shop)
+                    <a href="{{ url("/shop/{$shop->id}/branches") }}"
+                       style="display: inline-block; padding: 0.65rem 1.1rem; border-radius: 10px; border: 1px solid rgba(116, 62, 226, 0.35); color: #743EE2; text-decoration: none; font-size: 0.84rem; font-weight: 700;">
+                        {{ $isAr ? 'تعديل مواقع الفروع ورسائل القرب' : 'Edit Branches & Nearby Messages' }}
+                    </a>
+                @endif
             </div>
         </x-filament::section>
 

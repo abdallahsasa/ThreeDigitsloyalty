@@ -897,5 +897,39 @@ class LoyaltyPlatformTest extends TestCase
             'serial_number' => $card->token,
             'push_token' => 'apns_token_12345',
         ]);
+
+        // Dashboard "Send Location Notification Now" pushes the branch nearby_message to all cards and toggles invisible marker on repeat clicks
+        $branch = \App\Models\Branch::create([
+            'shop_id' => $shop->id,
+            'name' => 'Qura Al-Sham Branch',
+            'latitude' => 33.5530905,
+            'longitude' => 36.1296129,
+            'nearby_message' => 'hi come to us',
+            'status' => 'active',
+        ]);
+        $owner = User::create([
+            'name' => 'Cafe Owner',
+            'email' => 'owner@apache-cafe.test',
+            'password' => bcrypt('password123'),
+            'shop_id' => $shop->id,
+        ]);
+        $owner->assignRole('Shop Owner');
+
+        $this->actingAs($owner);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('shop'));
+        \Filament\Facades\Filament::setTenant($shop);
+
+        \Livewire\Livewire::test(\App\Filament\Shop\Pages\WalletNotifications::class)
+            ->set('selectedBranchId', $branch->id)
+            ->call('sendLocationNotification');
+
+        $this->assertSame('hi come to us', $card->fresh()->wallet_message);
+
+        // Clicking a second time appends invisible zero-width space so Apple Wallet changeMessage always pops a new Lock Screen alert
+        \Livewire\Livewire::test(\App\Filament\Shop\Pages\WalletNotifications::class)
+            ->set('selectedBranchId', $branch->id)
+            ->call('sendLocationNotification');
+
+        $this->assertSame("hi come to us\u{200B}", $card->fresh()->wallet_message);
     }
 }

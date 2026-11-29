@@ -352,9 +352,15 @@ class WalletPassService
     public function sendPassNotification(LoyaltyCard $card, ?string $title = null, ?string $message = null): array
     {
         if ($message !== null && trim($message) !== '') {
+            $cleanMessage = trim($message);
+            // Toggle trailing zero-width space if identical to previous message so Apple PassKit changeMessage always triggers a visible Lock Screen banner
+            if ($card->wallet_message === $cleanMessage) {
+                $cleanMessage .= "\u{200B}";
+            }
+
             $card->forceFill([
                 'wallet_message_title' => $title ?: $card->shop->name,
-                'wallet_message' => trim($message),
+                'wallet_message' => $cleanMessage,
                 'wallet_message_updated_at' => now(),
                 'updated_at' => now(),
             ])->save();
@@ -466,6 +472,61 @@ class WalletPassService
             'cards' => $cards->count(),
             'apple_sent' => $appleSent,
             'google_sent' => $googleSent,
+        ];
+    }
+
+    /**
+     * Send an immediate nearby-branch Wallet push notification (using the branch's nearby_message)
+     * and sync branch GPS coordinates across all active passes for the shop.
+     *
+     * @return array{cards: int, apple_sent: int, google_sent: int, message: string}
+     */
+    public function sendNearbyBranchAlert(Shop $shop, ?Branch $branch = null): array
+    {
+        if (! $branch) {
+            $branch = Branch::withoutGlobalScopes()
+                ->where('shop_id', $shop->id)
+                ->where('status', 'active')
+                ->orderByRaw('CASE WHEN nearby_message IS NOT NULL AND nearby_message != "" THEN 0 ELSE 1 END')
+                ->orderByRaw('CASE WHEN latitude IS NOT NULL AND longitude IS NOT NULL THEN 0 ELSE 1 END')
+                ->latest()
+                ->first();
+        }
+
+        $this->syncShopLocationsToGoogleClass((int) $shop->id);
+
+        $isEnglish = ($shop->default_language ?? 'ar') === 'en';
+        $targetName = $branch?->name ?: $shop->name;
+        $defaultText = $isEnglish
+            ? "You're near {$targetName}! Come complete your stamps and claim your reward."
+            : "أنت بالقرب من {$targetName}! تعال وأكمل أختامك واحصل على مكافأتك.";
+
+        $nearbyText = trim((string) ($branch?->nearby_message ?? '')) ?: $defaultText;
+        $title = ($branch && $branch->name && $branch->name !== $shop->name)
+            ? "{$shop->name} — {$branch->name}"
+            : $shop->name;
+
+        $cards = LoyaltyCard::withoutGlobalScopes()
+            ->with(['customer', 'shop', 'campaign'])
+            ->where('shop_id', $shop->id)
+            ->get();
+
+        $appleSent = 0;
+        $googleSent = 0;
+
+        foreach ($cards as $card) {
+            $res = $this->sendPassNotification($card, $title, $nearbyText);
+            $appleSent += $res['apple_sent'];
+            if ($res['google_sent']) {
+                $googleSent++;
+            }
+        }
+
+        return [
+            'cards' => $cards->count(),
+            'apple_sent' => $appleSent,
+            'google_sent' => $googleSent,
+            'message' => $nearbyText,
         ];
     }
 
