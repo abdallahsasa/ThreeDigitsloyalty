@@ -500,6 +500,7 @@ class WalletPassService
             ->limit(10)
             ->get()
             ->map(fn (Branch $branch) => [
+                'kind' => 'walletobjects#latLongPoint',
                 'latitude' => (float) $branch->latitude,
                 'longitude' => (float) $branch->longitude,
             ])
@@ -768,6 +769,7 @@ class WalletPassService
                 ->limit(10)
                 ->get()
                 ->map(fn (Branch $branch) => [
+                    'kind' => 'walletobjects#latLongPoint',
                     'latitude' => (float) $branch->latitude,
                     'longitude' => (float) $branch->longitude,
                 ])

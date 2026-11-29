@@ -857,4 +857,45 @@ class LoyaltyPlatformTest extends TestCase
             ->call('addPurchase')
             ->assertRedirect(url("/shop/{$shop->id}/getting-started"));
     }
+
+    public function test_apple_wallet_web_service_accepts_apache_redirect_http_authorization_header(): void
+    {
+        $shop = Shop::create(['name' => 'Apache Auth Cafe', 'status' => 'active']);
+        $campaign = LoyaltyCampaign::create([
+            'shop_id' => $shop->id,
+            'name' => 'VIP Pass',
+            'required_purchases_count' => 6,
+            'reward_name' => 'Free Coffee',
+            'status' => 'active',
+        ]);
+        $customer = Customer::create(['name' => 'Sami', 'phone' => '+963933998877', 'status' => 'active']);
+        $card = LoyaltyCard::create([
+            'customer_id' => $customer->id,
+            'shop_id' => $shop->id,
+            'campaign_id' => $campaign->id,
+            'token' => 'yHDQ2hHd1kmsNzCrZVbvAm7FrTsDZVmE',
+            'current_stamps_count' => 1,
+            'reward_status' => 'not_ready',
+        ]);
+
+        // Simulate cPanel/Apache internal rewrite moving Authorization into REDIRECT_HTTP_AUTHORIZATION
+        $this->call(
+            'POST',
+            "/api/apple-wallet/v1/devices/dev_apache_1/registrations/pass.com.threedigitsoftware.loyalty/{$card->token}",
+            [],
+            [],
+            [],
+            [
+                'CONTENT_TYPE' => 'application/json',
+                'REDIRECT_HTTP_AUTHORIZATION' => "ApplePass {$card->token}",
+            ],
+            json_encode(['pushToken' => 'apns_token_12345'])
+        )->assertStatus(201);
+
+        $this->assertDatabaseHas('wallet_registrations', [
+            'device_library_identifier' => 'dev_apache_1',
+            'serial_number' => $card->token,
+            'push_token' => 'apns_token_12345',
+        ]);
+    }
 }

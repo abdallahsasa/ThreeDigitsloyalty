@@ -39,13 +39,13 @@ return [
 
         'smtp' => [
             'transport' => 'smtp',
-            'scheme' => env('MAIL_SCHEME'),
+            'scheme' => env('MAIL_SCHEME') ?: ((in_array(strtolower((string) env('MAIL_ENCRYPTION')), ['ssl', 'smtps'], true) || (int) env('MAIL_PORT') === 465) ? 'smtps' : null),
             'url' => env('MAIL_URL'),
             'host' => env('MAIL_HOST', '127.0.0.1'),
             'port' => env('MAIL_PORT', 2525),
             'username' => env('MAIL_USERNAME'),
             'password' => env('MAIL_PASSWORD'),
-            'timeout' => null,
+            'timeout' => 15,
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url((string) env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
@@ -111,8 +111,10 @@ return [
     */
 
     'from' => [
-        'address' => env('MAIL_FROM_ADDRESS', 'hello@example.com'),
-        'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'Laravel')),
+        'address' => (env('MAIL_FROM_ADDRESS') && env('MAIL_FROM_ADDRESS') !== 'hello@example.com')
+            ? env('MAIL_FROM_ADDRESS')
+            : (filter_var(env('MAIL_USERNAME'), FILTER_VALIDATE_EMAIL) ? env('MAIL_USERNAME') : 'hello@example.com'),
+        'name' => env('MAIL_FROM_NAME', env('APP_NAME', 'ThreeDigits Loyalty')),
     ],
 
 ];

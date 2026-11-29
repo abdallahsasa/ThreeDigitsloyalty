@@ -151,7 +151,17 @@ class ShopJoinController extends Controller
         }
 
         if (!empty($customer->email)) {
-            Mail::to($customer->email)->send(new CustomerWelcomeMail($customer, $shop, $card));
+            try {
+                Mail::to($customer->email)->send(new CustomerWelcomeMail($customer, $shop, $card));
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::error('Customer welcome email delivery failed', [
+                    'shop_id' => $shop->id,
+                    'customer_id' => $customer->id,
+                    'email' => $customer->email,
+                    'mailer' => config('mail.default'),
+                    'error' => $e->getMessage(),
+                ]);
+            }
         }
 
         return redirect()

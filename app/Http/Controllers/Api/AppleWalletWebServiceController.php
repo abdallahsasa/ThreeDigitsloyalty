@@ -94,7 +94,7 @@ class AppleWalletWebServiceController extends Controller
                 $latestTimestamp = $ts;
             }
 
-            if (!$sinceTime || $cardUpdated->gt($sinceTime)) {
+            if (!$sinceTime || $cardUpdated->gte($sinceTime)) {
                 $serialNumbers[] = $card->token;
             }
         }
@@ -148,7 +148,18 @@ class AppleWalletWebServiceController extends Controller
 
     protected function authorizePass(Request $request, string $serialNumber): ?LoyaltyCard
     {
-        $authHeader = (string) $request->header('Authorization', '');
+        $authHeader = (string) (
+            $request->header('Authorization')
+            ?: $request->server('HTTP_AUTHORIZATION')
+            ?: $request->server('REDIRECT_HTTP_AUTHORIZATION')
+            ?: ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '')
+        );
+
+        if ($authHeader === '' && function_exists('apache_request_headers')) {
+            $apacheHeaders = array_change_key_case((array) apache_request_headers(), CASE_LOWER);
+            $authHeader = (string) ($apacheHeaders['authorization'] ?? '');
+        }
+
         if (!str_starts_with($authHeader, 'ApplePass ')) {
             return null;
         }
