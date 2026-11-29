@@ -779,6 +779,7 @@ class WalletPassService
             $res = Http::withToken($accessToken)
                 ->timeout(8)
                 ->patch("https://walletobjects.googleapis.com/walletobjects/v1/loyaltyClass/{$classId}", [
+                    'reviewStatus' => 'UNDER_REVIEW',
                     'locations' => $locations,
                 ]);
 
@@ -826,6 +827,7 @@ class WalletPassService
                 $geoLocations = $this->resolveGoogleLocations($card);
                 if (!empty($geoLocations)) {
                     Http::withToken($accessToken)->timeout(8)->patch("{$baseUrl}/{$classId}", [
+                        'reviewStatus' => 'UNDER_REVIEW',
                         'locations' => $geoLocations,
                     ]);
                 }

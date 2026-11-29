@@ -94,7 +94,7 @@ class AppleWalletWebServiceController extends Controller
                 $latestTimestamp = $ts;
             }
 
-            if (!$sinceTime || $cardUpdated->gte($sinceTime)) {
+            if (!$sinceTime || $cardUpdated->gt($sinceTime)) {
                 $serialNumbers[] = $card->token;
             }
         }
@@ -119,6 +119,23 @@ class AppleWalletWebServiceController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
+        $lastModifiedAt = ($card->updated_at ?? now())->copy()->utc();
+        $lastModified = $lastModifiedAt->toRfc7231String();
+
+        $ifModifiedSince = $request->header('If-Modified-Since');
+        if ($ifModifiedSince) {
+            try {
+                $since = Carbon::parse($ifModifiedSince)->utc();
+                if ($lastModifiedAt->getTimestamp() <= $since->getTimestamp()) {
+                    return response('', 304, [
+                        'Last-Modified' => $lastModified,
+                    ]);
+                }
+            } catch (\Throwable) {
+                // Ignore malformed If-Modified-Since header
+            }
+        }
+
         $card->load([
             'customer',
             'shop',
@@ -127,7 +144,6 @@ class AppleWalletWebServiceController extends Controller
 
         $qrUrl = route('loyalty-card.show', $card->token);
         $pkpassBinary = $walletService->generateApplePkpass($card, $qrUrl);
-        $lastModified = ($card->updated_at ?? now())->toRfc7231String();
 
         return response($pkpassBinary, 200, [
             'Content-Type' => 'application/vnd.apple.pkpass',
