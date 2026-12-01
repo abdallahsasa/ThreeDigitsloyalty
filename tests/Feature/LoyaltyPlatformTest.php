@@ -931,5 +931,38 @@ class LoyaltyPlatformTest extends TestCase
             ->call('sendLocationNotification');
 
         $this->assertSame("hi come to us\u{200B}", $card->fresh()->wallet_message);
+
+        // Verify Apple PassKit If-Modified-Since caching returns 304 Not Modified when unchanged, and 200 after a new notification
+        $firstPassRes = $this->withHeaders([
+            'Authorization' => "ApplePass {$card->token}",
+        ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}");
+        $firstPassRes->assertStatus(200);
+
+        $lastModified = $firstPassRes->headers->get('Last-Modified');
+        $this->assertNotEmpty($lastModified);
+
+        // Repeat GET with If-Modified-Since equal to Last-Modified must return 304 Not Modified
+        $this->withHeaders([
+            'Authorization' => "ApplePass {$card->token}",
+            'If-Modified-Since' => $lastModified,
+        ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}")
+            ->assertStatus(304);
+
+        // listUpdates with passesUpdatedSince equal to lastUpdated must return 204 No Content
+        $updatesRes = $this->getJson("/api/apple-wallet/v1/devices/dev_apache_1/registrations/pass.com.threedigitsoftware.loyalty");
+        $updatesRes->assertStatus(200);
+        $lastUpdatedTag = $updatesRes->json('lastUpdated');
+
+        $this->getJson("/api/apple-wallet/v1/devices/dev_apache_1/registrations/pass.com.threedigitsoftware.loyalty?passesUpdatedSince={$lastUpdatedTag}")
+            ->assertStatus(204);
+
+        // Pushing a new notification advances updated_at by >= 1s so If-Modified-Since now returns 200 with updated pass
+        app(\App\Services\WalletPassService::class)->sendPassNotification($card->fresh(), 'Apache Auth Cafe', 'New Offer!');
+
+        $this->withHeaders([
+            'Authorization' => "ApplePass {$card->token}",
+            'If-Modified-Since' => $lastModified,
+        ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}")
+            ->assertStatus(200);
     }
 }

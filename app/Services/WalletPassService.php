@@ -351,6 +351,10 @@ class WalletPassService
      */
     public function sendPassNotification(LoyaltyCard $card, ?string $title = null, ?string $message = null): array
     {
+        // Advance updated_at by at least +1 whole second so HTTP Last-Modified / passesUpdatedSince (1s precision) always increases monotonically
+        $prevTs = $card->updated_at?->getTimestamp() ?? 0;
+        $nextUpdatedAt = \Carbon\Carbon::createFromTimestamp(max(now()->getTimestamp(), $prevTs + 1));
+
         if ($message !== null && trim($message) !== '') {
             $cleanMessage = trim($message);
             // Toggle trailing zero-width space if identical to previous message so Apple PassKit changeMessage always triggers a visible Lock Screen banner
@@ -358,14 +362,20 @@ class WalletPassService
                 $cleanMessage .= "\u{200B}";
             }
 
+            $card->timestamps = false;
             $card->forceFill([
                 'wallet_message_title' => $title ?: $card->shop->name,
                 'wallet_message' => $cleanMessage,
-                'wallet_message_updated_at' => now(),
-                'updated_at' => now(),
+                'wallet_message_updated_at' => $nextUpdatedAt,
+                'updated_at' => $nextUpdatedAt,
             ])->save();
+            $card->timestamps = true;
         } else {
-            $card->touch();
+            $card->timestamps = false;
+            $card->forceFill([
+                'updated_at' => $nextUpdatedAt,
+            ])->save();
+            $card->timestamps = true;
         }
 
         $appleSent = 0;

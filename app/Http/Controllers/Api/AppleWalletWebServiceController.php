@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Branch;
 use App\Models\LoyaltyCard;
 use App\Models\WalletRegistration;
 use App\Services\WalletPassService;
@@ -66,7 +67,7 @@ class AppleWalletWebServiceController extends Controller
     public function listUpdates(Request $request, string $deviceLibraryIdentifier, string $passTypeIdentifier)
     {
         $registrations = WalletRegistration::with([
-            'loyaltyCard' => fn ($q) => $q->withoutGlobalScopes(),
+            'loyaltyCard' => fn ($q) => $q->withoutGlobalScopes()->with(['shop', 'campaign']),
         ])
             ->where('device_library_identifier', $deviceLibraryIdentifier)
             ->where('pass_type_identifier', $passTypeIdentifier)
@@ -76,8 +77,8 @@ class AppleWalletWebServiceController extends Controller
             return response()->noContent(204);
         }
 
-        $since = $request->query('passesUpdatedSince');
-        $sinceTime = $since ? Carbon::createFromTimestamp((int) $since) : null;
+        $sinceRaw = $request->query('passesUpdatedSince');
+        $sinceTs = ($sinceRaw !== null && $sinceRaw !== '') ? (int) $sinceRaw : null;
 
         $serialNumbers = [];
         $latestTimestamp = 0;
@@ -88,13 +89,12 @@ class AppleWalletWebServiceController extends Controller
                 continue;
             }
 
-            $cardUpdated = $card->updated_at ?? now();
-            $ts = $cardUpdated->getTimestamp();
+            $ts = $this->resolveEffectiveTimestamp($card);
             if ($ts > $latestTimestamp) {
                 $latestTimestamp = $ts;
             }
 
-            if (!$sinceTime || $cardUpdated->gt($sinceTime)) {
+            if ($sinceTs === null || $ts > $sinceTs) {
                 $serialNumbers[] = $card->token;
             }
         }
@@ -119,35 +119,41 @@ class AppleWalletWebServiceController extends Controller
             return response()->json(['error' => 'Unauthorized'], 401);
         }
 
-        $lastModifiedAt = ($card->updated_at ?? now())->copy()->utc();
-        $lastModified = $lastModifiedAt->toRfc7231String();
-
-        $ifModifiedSince = $request->header('If-Modified-Since');
-        if ($ifModifiedSince) {
-            try {
-                $since = Carbon::parse($ifModifiedSince)->utc();
-                if ($lastModifiedAt->getTimestamp() <= $since->getTimestamp()) {
-                    return response('', 304, [
-                        'Last-Modified' => $lastModified,
-                    ]);
-                }
-            } catch (\Throwable) {
-                // Ignore malformed If-Modified-Since header
-            }
-        }
-
         $card->load([
             'customer',
             'shop',
             'campaign' => fn ($q) => $q->withoutGlobalScopes(),
         ]);
 
+        $lastModifiedTs = $this->resolveEffectiveTimestamp($card);
+        $lastModifiedHeader = gmdate('D, d M Y H:i:s', $lastModifiedTs) . ' GMT';
+
+        // Honor If-Modified-Since per Apple PassKit Web Service spec (return 304 Not Modified if unchanged)
+        $ifModifiedSince = (string) (
+            $request->header('If-Modified-Since')
+            ?: $request->server('HTTP_IF_MODIFIED_SINCE')
+            ?: $request->server('REDIRECT_HTTP_IF_MODIFIED_SINCE')
+            ?: ''
+        );
+        if (!empty($ifModifiedSince)) {
+            try {
+                $sinceTs = Carbon::parse($ifModifiedSince)->getTimestamp();
+                if ($lastModifiedTs <= $sinceTs) {
+                    return response('', 304, [
+                        'Last-Modified' => $lastModifiedHeader,
+                    ]);
+                }
+            } catch (\Throwable $e) {
+                // Ignore malformed If-Modified-Since header and serve fresh 200 pass
+            }
+        }
+
         $qrUrl = route('loyalty-card.show', $card->token);
         $pkpassBinary = $walletService->generateApplePkpass($card, $qrUrl);
 
         return response($pkpassBinary, 200, [
             'Content-Type' => 'application/vnd.apple.pkpass',
-            'Last-Modified' => $lastModified,
+            'Last-Modified' => $lastModifiedHeader,
             'Content-Length' => strlen($pkpassBinary),
         ]);
     }
@@ -160,6 +166,28 @@ class AppleWalletWebServiceController extends Controller
         Log::info('Apple Wallet device log', ['logs' => $request->input('logs', [])]);
 
         return response()->noContent(200);
+    }
+
+    protected function resolveEffectiveTimestamp(LoyaltyCard $card): int
+    {
+        $timestamps = [
+            $card->updated_at?->getTimestamp() ?? 0,
+            $card->wallet_message_updated_at?->getTimestamp() ?? 0,
+            $card->shop?->updated_at?->getTimestamp() ?? 0,
+            $card->campaign?->updated_at?->getTimestamp() ?? 0,
+        ];
+
+        $branchUpdated = Branch::withoutGlobalScopes()
+            ->where('shop_id', $card->shop_id)
+            ->max('updated_at');
+
+        if ($branchUpdated) {
+            $timestamps[] = Carbon::parse($branchUpdated)->getTimestamp();
+        }
+
+        $maxTs = max($timestamps);
+
+        return $maxTs > 0 ? $maxTs : now()->getTimestamp();
     }
 
     protected function authorizePass(Request $request, string $serialNumber): ?LoyaltyCard
