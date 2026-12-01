@@ -3,6 +3,8 @@
 namespace App\Filament\Resources\Branches;
 
 use App\Models\Branch;
+use App\Services\WalletPassService;
+use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
@@ -10,6 +12,7 @@ use Filament\Forms\Components\FileUpload;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
@@ -60,8 +63,8 @@ class BranchResource extends Resource
                     fn (\Illuminate\Http\UploadedFile $file): string => 'branch-' . time() . '-' . \Illuminate\Support\Str::random(10) . '.' . $file->extension()
                 ),
             TextInput::make('address'),
-            Hidden::make('latitude'),
-            Hidden::make('longitude'),
+            Hidden::make('latitude')->dehydrated(true),
+            Hidden::make('longitude')->dehydrated(true),
             View::make('filament.shop.components.branch-map-picker')->columnSpanFull(),
             TextInput::make('nearby_message')->maxLength(160),
             TextInput::make('phone')->tel(),
@@ -96,6 +99,26 @@ class BranchResource extends Resource
                 SelectFilter::make('shop_id')->relationship('shop', 'name')->label('Shop'),
             ])
             ->recordActions([
+                Action::make('sendNearbyAlert')
+                    ->label(fn () => app()->getLocale() === 'ar' ? 'إرسال إشعار القرب' : 'Send Nearby Alert')
+                    ->icon('heroicon-o-map-pin')
+                    ->color('primary')
+                    ->action(function (Branch $record, WalletPassService $walletService): void {
+                        if (! $record->shop) {
+                            return;
+                        }
+
+                        $res = $walletService->sendNearbyBranchAlert($record->shop, $record);
+                        $isAr = app()->getLocale() === 'ar';
+
+                        Notification::make()
+                            ->title($isAr
+                                ? "تم إرسال إشعار القرب لفرع {$record->name} (Apple: {$res['apple_sent']}، Google: {$res['google_sent']})"
+                                : "Sent nearby alert for {$record->name} (Apple: {$res['apple_sent']}, Google: {$res['google_sent']})")
+                            ->body($res['message'])
+                            ->success()
+                            ->send();
+                    }),
                 EditAction::make(),
             ])
             ->toolbarActions([

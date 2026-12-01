@@ -3,12 +3,15 @@
 namespace App\Filament\Resources\LoyaltyCards;
 
 use App\Models\LoyaltyCard;
+use App\Services\WalletPassService;
 use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
@@ -96,6 +99,33 @@ class LoyaltyCardResource extends Resource
                 ]),
             ])
             ->recordActions([
+                Action::make('send_wallet_push')
+                    ->label(fn () => app()->getLocale() === 'ar' ? 'إرسال إشعار' : 'Notify')
+                    ->icon('heroicon-o-bell-alert')
+                    ->color('primary')
+                    ->form([
+                        TextInput::make('title')
+                            ->label(fn () => app()->getLocale() === 'ar' ? 'عنوان الإشعار' : 'Title')
+                            ->default(fn (LoyaltyCard $record) => $record->shop?->name ?? 'ThreeDigits Loyalty')
+                            ->required()
+                            ->maxLength(80),
+                        Textarea::make('message')
+                            ->label(fn () => app()->getLocale() === 'ar' ? 'نص الرسالة' : 'Message')
+                            ->required()
+                            ->maxLength(240),
+                    ])
+                    ->action(function (LoyaltyCard $record, array $data, WalletPassService $walletService): void {
+                        $record->loadMissing(['customer', 'shop', 'campaign']);
+                        $res = $walletService->sendPassNotification($record, $data['title'], $data['message']);
+                        $isAr = app()->getLocale() === 'ar';
+
+                        Notification::make()
+                            ->title($isAr
+                                ? "تم إرسال الإشعار للبطاقة (Apple: {$res['apple_sent']}، Google: " . ($res['google_sent'] ? 1 : 0) . ')'
+                                : "Notification sent (Apple: {$res['apple_sent']}, Google: " . ($res['google_sent'] ? 1 : 0) . ')')
+                            ->success()
+                            ->send();
+                    }),
                 Action::make('view_pass')
                     ->label(__('View QR'))
                     ->icon('heroicon-o-qr-code')

@@ -965,4 +965,73 @@ class LoyaltyPlatformTest extends TestCase
         ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}")
             ->assertStatus(200);
     }
+
+    public function test_super_admin_can_manage_wallet_and_location_notifications_across_shops(): void
+    {
+        $shopA = Shop::create(['name' => 'Alpha Cafe', 'status' => 'active']);
+        $shopB = Shop::create(['name' => 'Beta Salon', 'status' => 'active']);
+
+        \App\Models\Branch::create([
+            'shop_id' => $shopA->id,
+            'name' => 'Alpha Main',
+            'latitude' => 33.5138,
+            'longitude' => 36.2765,
+            'nearby_message' => 'Stop by Alpha Cafe!',
+            'status' => 'active',
+        ]);
+
+        $campA = LoyaltyCampaign::create(['shop_id' => $shopA->id, 'name' => 'Alpha VIP', 'required_purchases_count' => 6, 'reward_name' => 'Free Latte', 'status' => 'active']);
+        $campB = LoyaltyCampaign::create(['shop_id' => $shopB->id, 'name' => 'Beta VIP', 'required_purchases_count' => 6, 'reward_name' => 'Free Cut', 'status' => 'active']);
+
+        $cust = Customer::create(['name' => 'Rami', 'phone' => '+963944887766', 'status' => 'active']);
+        $cardA = LoyaltyCard::create(['customer_id' => $cust->id, 'shop_id' => $shopA->id, 'campaign_id' => $campA->id, 'token' => Str::random(32), 'current_stamps_count' => 1, 'reward_status' => 'not_ready']);
+        $cardB = LoyaltyCard::create(['customer_id' => $cust->id, 'shop_id' => $shopB->id, 'campaign_id' => $campB->id, 'token' => Str::random(32), 'current_stamps_count' => 2, 'reward_status' => 'not_ready']);
+
+        $superAdmin = User::create([
+            'name' => 'Platform Admin',
+            'email' => 'super@threedigitsoftware.test',
+            'password' => bcrypt('password123'),
+        ]);
+        $superAdmin->assignRole('Super Admin');
+
+        $shopOwner = User::create([
+            'name' => 'Shop Owner Only',
+            'email' => 'owner@alpha.test',
+            'password' => bcrypt('password123'),
+            'shop_id' => $shopA->id,
+        ]);
+        $shopOwner->assignRole('Shop Owner');
+
+        // Shop Owner cannot access Super Admin notification center
+        $this->actingAs($shopOwner)
+            ->get('/admin/wallet-notifications')
+            ->assertStatus(403);
+
+        // Super Admin can access /admin/wallet-notifications
+        $this->actingAs($superAdmin)
+            ->get('/admin/wallet-notifications')
+            ->assertStatus(200)
+            ->assertSee('Alpha Cafe')
+            ->assertSee('Beta Salon');
+
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        // Super Admin sends scoped location notification to Shop A only
+        \Livewire\Livewire::test(\App\Filament\Pages\WalletNotifications::class)
+            ->set('selectedShopId', (string) $shopA->id)
+            ->call('sendLocationNotification');
+
+        $this->assertSame('Stop by Alpha Cafe!', $cardA->fresh()->wallet_message);
+        $this->assertNull($cardB->fresh()->wallet_message);
+
+        // Super Admin sends platform-wide broadcast to ALL active shops
+        \Livewire\Livewire::test(\App\Filament\Pages\WalletNotifications::class)
+            ->set('selectedShopId', 'all')
+            ->set('titleText', 'ThreeDigits Loyalty')
+            ->set('messageText', 'Happy Holidays!')
+            ->call('sendBroadcast');
+
+        $this->assertSame('Happy Holidays!', $cardA->fresh()->wallet_message);
+        $this->assertSame('Happy Holidays!', $cardB->fresh()->wallet_message);
+    }
 }
