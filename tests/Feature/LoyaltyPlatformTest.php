@@ -620,7 +620,9 @@ class LoyaltyPlatformTest extends TestCase
             ->assertJsonPath('maxDistance', 100)
             ->assertJsonPath('locations.0.latitude', 33.5138)
             ->assertJsonPath('locations.0.longitude', 36.2765)
-            ->assertJsonPath('locations.0.relevantText', 'Stop by Geo Cafe for your next stamp!');
+            ->assertJsonPath('locations.0.relevantText', 'Stop by Geo Cafe for your next stamp!')
+            ->assertJsonPath('storeCard.auxiliaryFields.0.key', 'latest_message')
+            ->assertJsonPath('storeCard.auxiliaryFields.0.changeMessage', '%@');
     }
 
     public function test_shop_custom_card_colors_and_dual_logos_render_on_card_and_wallet_payload(): void

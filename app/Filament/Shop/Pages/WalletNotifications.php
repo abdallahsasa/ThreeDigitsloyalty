@@ -85,6 +85,19 @@ class WalletNotifications extends Page
             return;
         }
 
+        if (($res['apple_failed'] ?? 0) > 0 && $res['apple_sent'] === 0) {
+            Notification::make()
+                ->title($isAr
+                    ? "فشل دفع إشعار Apple APNs ({$res['apple_failed']} جهاز)"
+                    : "Apple APNs push failed ({$res['apple_failed']} device)")
+                ->body((string) ($res['apple_error'] ?? ''))
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
         Notification::make()
             ->title($isAr
                 ? "تم إرسال إشعار القرب الآن ({$res['message']}) — Apple: {$res['apple_sent']}، Google: {$res['google_sent']}"

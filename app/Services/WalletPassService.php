@@ -34,12 +34,19 @@ class WalletPassService
             ? $card->wallet_message
             : "Collect {$required} stamps to earn " . ($card->campaign->reward_name ?? 'your reward') . '.';
 
+        $latestMessageLabel = $card->wallet_message_title ?: 'LATEST UPDATE';
+        $rewardDisplay = ($card->campaign->reward_name ?? 'Free Reward') . ($card->reward_status === 'ready' ? ' ✓' : '');
+
         $backFields = [
             [
-                'key' => 'latest_message',
+                'key' => 'latest_message_back',
                 'label' => $card->wallet_message_title ?: $card->shop->name,
                 'value' => $latestMessageValue,
-                'changeMessage' => '%@',
+            ],
+            [
+                'key' => 'status',
+                'label' => 'STATUS',
+                'value' => $statusText,
             ],
             [
                 'key' => 'pass_url',
@@ -90,6 +97,7 @@ class WalletPassService
                         'key' => 'stamps',
                         'label' => 'STAMPS',
                         'value' => "{$card->current_stamps_count} / {$required}",
+                        'changeMessage' => 'Stamps: %@',
                     ],
                 ],
                 'primaryFields' => [],
@@ -100,21 +108,19 @@ class WalletPassService
                         'value' => $card->customer?->name ?? 'Store Member',
                     ],
                     [
-                        'key' => 'campaign',
-                        'label' => 'PROGRAM',
-                        'value' => $card->campaign->name ?? 'VIP Stamp Card',
-                    ],
-                ],
-                'auxiliaryFields' => [
-                    [
                         'key' => 'reward',
                         'label' => 'REWARD',
-                        'value' => $card->campaign->reward_name ?? 'Free Reward',
+                        'value' => $rewardDisplay,
+                        'changeMessage' => 'Reward: %@',
                     ],
+                ],
+                // Front-facing auxiliaryFields (max 4 combined with secondaryFields) is REQUIRED on iOS 17/18+ for changeMessage to trigger a Lock Screen notification banner
+                'auxiliaryFields' => [
                     [
-                        'key' => 'status',
-                        'label' => 'STATUS',
-                        'value' => $statusText,
+                        'key' => 'latest_message',
+                        'label' => $latestMessageLabel,
+                        'value' => $latestMessageValue,
+                        'changeMessage' => '%@',
                     ],
                 ],
                 'backFields' => $backFields,
@@ -380,6 +386,7 @@ class WalletPassService
 
         $appleSent = 0;
         $appleFailed = 0;
+        $lastApnsError = null;
 
         if ($this->isAppleWalletConfigured()) {
             $registrations = $card->walletRegistrations()->get();
@@ -388,11 +395,12 @@ class WalletPassService
                 $passTypeId = config('services.wallet.apple_pass_type_id', 'pass.com.threedigitsoftware.loyalty');
 
                 foreach ($registrations as $reg) {
-                    $status = $this->sendAppleApnsPush($reg->push_token, $passTypeId, $certPem, $keyPem);
+                    [$status, $apnsDetail] = $this->sendAppleApnsPushWithDetail($reg->push_token, $passTypeId, $certPem, $keyPem);
                     if ($status >= 200 && $status < 300) {
                         $appleSent++;
                     } else {
                         $appleFailed++;
+                        $lastApnsError = "HTTP {$status}" . ($apnsDetail ? ": {$apnsDetail}" : '');
                         if ($status === 410) {
                             $reg->delete();
                         }
@@ -409,6 +417,7 @@ class WalletPassService
         return [
             'apple_sent' => $appleSent,
             'apple_failed' => $appleFailed,
+            'apple_error' => $lastApnsError,
             'google_sent' => $googleSent,
         ];
     }
@@ -522,11 +531,17 @@ class WalletPassService
             ->get();
 
         $appleSent = 0;
+        $appleFailed = 0;
+        $lastError = null;
         $googleSent = 0;
 
         foreach ($cards as $card) {
             $res = $this->sendPassNotification($card, $title, $nearbyText);
             $appleSent += $res['apple_sent'];
+            $appleFailed += $res['apple_failed'] ?? 0;
+            if (!empty($res['apple_error'])) {
+                $lastError = $res['apple_error'];
+            }
             if ($res['google_sent']) {
                 $googleSent++;
             }
@@ -535,6 +550,8 @@ class WalletPassService
         return [
             'cards' => $cards->count(),
             'apple_sent' => $appleSent,
+            'apple_failed' => $appleFailed,
+            'apple_error' => $lastError,
             'google_sent' => $googleSent,
             'message' => $nearbyText,
         ];
@@ -551,14 +568,24 @@ class WalletPassService
             ->get();
 
         $defaultText = ($card->shop->default_language ?? 'ar') === 'en'
-            ? "You're near {$card->shop->name}! Come complete your stamps and claim your reward."
-            : "أنت بالقرب من {$card->shop->name}! تعال وأكمل أختامك واحصل على مكافأتك.";
+            ? "Nearby {$card->shop->name} — collect your next stamp!"
+            : "أنت بالقرب من {$card->shop->name}! تعال وأكمل أختامك.";
 
-        return $branches->map(fn (Branch $branch) => [
-            'latitude' => (float) $branch->latitude,
-            'longitude' => (float) $branch->longitude,
-            'relevantText' => $branch->nearby_message ?: $defaultText,
-        ])->values()->all();
+        return $branches
+            ->filter(fn (Branch $branch) => abs((float) $branch->latitude) <= 90 && abs((float) $branch->longitude) <= 180)
+            ->map(function (Branch $branch) use ($defaultText) {
+                $rawText = trim((string) ($branch->nearby_message ?: $defaultText));
+                // Apple PassKit requires relevantText <= 128 chars or it silently drops the Lock Screen geofence banner
+                $safeText = mb_substr($rawText, 0, 120);
+
+                return [
+                    'latitude' => round((float) $branch->latitude, 7),
+                    'longitude' => round((float) $branch->longitude, 7),
+                    'relevantText' => $safeText !== '' ? $safeText : 'Loyalty card ready nearby',
+                ];
+            })
+            ->values()
+            ->all();
     }
 
     protected function resolveGoogleLocations(LoyaltyCard $card): array
@@ -581,6 +608,16 @@ class WalletPassService
 
     protected function sendAppleApnsPush(string $pushToken, string $passTypeId, string $certPem, string $keyPem): int
     {
+        [$httpCode] = $this->sendAppleApnsPushWithDetail($pushToken, $passTypeId, $certPem, $keyPem);
+
+        return $httpCode;
+    }
+
+    /**
+     * @return array{0: int, 1: string}
+     */
+    protected function sendAppleApnsPushWithDetail(string $pushToken, string $passTypeId, string $certPem, string $keyPem): array
+    {
         $tmpDir = storage_path('app/wallet/tmp/' . Str::uuid());
         File::ensureDirectoryExists($tmpDir);
 
@@ -600,23 +637,26 @@ class WalletPassService
                 CURLOPT_SSLKEY => $keyFile,
                 CURLOPT_HTTPHEADER => [
                     "apns-topic: {$passTypeId}",
+                    'apns-push-type: background',
+                    'apns-priority: 5',
                     'Content-Type: application/json',
                 ],
-                CURLOPT_TIMEOUT => 8,
+                CURLOPT_TIMEOUT => 10,
             ]);
 
-            $responseBody = curl_exec($ch);
+            $responseBody = (string) curl_exec($ch);
             $httpCode = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $curlErr = curl_error($ch);
             if ($httpCode < 200 || $httpCode >= 300) {
                 Log::warning('Apple Wallet APNs push failed', [
                     'status' => $httpCode,
                     'body' => $responseBody,
-                    'error' => curl_error($ch),
+                    'error' => $curlErr,
                 ]);
             }
             curl_close($ch);
 
-            return $httpCode;
+            return [$httpCode, trim($responseBody ?: $curlErr)];
         } finally {
             File::deleteDirectory($tmpDir);
         }

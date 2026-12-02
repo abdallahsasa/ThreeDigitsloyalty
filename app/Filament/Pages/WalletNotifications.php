@@ -99,6 +99,8 @@ class WalletNotifications extends Page
         $shops = $this->resolveTargetShops();
         $totalCards = 0;
         $appleSent = 0;
+        $appleFailed = 0;
+        $lastError = null;
         $googleSent = 0;
         $lastMessage = '';
 
@@ -113,11 +115,29 @@ class WalletNotifications extends Page
             $res = $walletService->sendNearbyBranchAlert($shop, $branch);
             $totalCards += $res['cards'];
             $appleSent += $res['apple_sent'];
+            $appleFailed += $res['apple_failed'] ?? 0;
+            if (!empty($res['apple_error'])) {
+                $lastError = $res['apple_error'];
+            }
             $googleSent += $res['google_sent'];
             $lastMessage = $res['message'];
         }
 
         $isAr = app()->getLocale() === 'ar';
+
+        if ($appleFailed > 0 && $appleSent === 0) {
+            Notification::make()
+                ->title($isAr
+                    ? "فشل دفع إشعار Apple APNs ({$appleFailed} جهاز)"
+                    : "Apple APNs push failed ({$appleFailed} device)")
+                ->body((string) $lastError)
+                ->danger()
+                ->persistent()
+                ->send();
+
+            return;
+        }
+
         Notification::make()
             ->title($isAr
                 ? "تم إرسال إشعار القرب لـ {$totalCards} بطاقة (Apple: {$appleSent}، Google: {$googleSent})"
