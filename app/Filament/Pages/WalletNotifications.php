@@ -4,6 +4,7 @@ namespace App\Filament\Pages;
 
 use App\Models\Branch;
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\Shop;
 use App\Models\WalletRegistration;
 use App\Services\WalletPassService;
@@ -67,7 +68,7 @@ class WalletNotifications extends Page
             $shop = Shop::find((int) $value);
             if ($shop) {
                 $this->titleText = $shop->name;
-                $this->selectedBranchId = Branch::withoutGlobalScopes()
+                $this->selectedBranchId = Branch::withoutGlobalScope(ShopIsolationScope::class)
                     ->where('shop_id', $shop->id)
                     ->where('status', 'active')
                     ->value('id');
@@ -107,7 +108,7 @@ class WalletNotifications extends Page
         foreach ($shops as $shop) {
             $branch = null;
             if ($shops->count() === 1 && $this->selectedBranchId) {
-                $branch = Branch::withoutGlobalScopes()
+                $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)
                     ->where('shop_id', $shop->id)
                     ->find($this->selectedBranchId);
             }
@@ -158,7 +159,7 @@ class WalletNotifications extends Page
         foreach ($shops as $shop) {
             $walletService->syncShopLocationsToGoogleClass((int) $shop->id);
 
-            $cards = LoyaltyCard::withoutGlobalScopes()
+            $cards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
                 ->with(['customer', 'shop', 'campaign'])
                 ->where('shop_id', $shop->id)
                 ->get();
@@ -216,7 +217,7 @@ class WalletNotifications extends Page
         ]);
 
         $shopIds = $this->resolveTargetShops()->pluck('id');
-        $cards = LoyaltyCard::withoutGlobalScopes()
+        $cards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->with(['customer', 'shop', 'campaign'])
             ->whereIn('shop_id', $shopIds)
             ->get();
@@ -297,22 +298,22 @@ class WalletNotifications extends Page
         $targetShopIds = $this->resolveTargetShops()->pluck('id');
 
         $branches = ($this->selectedShopId !== 'all' && ctype_digit($this->selectedShopId))
-            ? Branch::withoutGlobalScopes()
+            ? Branch::withoutGlobalScope(ShopIsolationScope::class)
                 ->where('shop_id', (int) $this->selectedShopId)
                 ->where('status', 'active')
                 ->get()
             : collect();
 
-        $totalCards = LoyaltyCard::withoutGlobalScopes()->whereIn('shop_id', $targetShopIds)->count();
-        $incompleteCards = LoyaltyCard::withoutGlobalScopes()
+        $totalCards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)->whereIn('shop_id', $targetShopIds)->count();
+        $incompleteCards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->whereIn('shop_id', $targetShopIds)
             ->where('reward_status', 'not_ready')
             ->count();
         $appleDevices = WalletRegistration::whereHas(
             'loyaltyCard',
-            fn ($q) => $q->withoutGlobalScopes()->whereIn('shop_id', $targetShopIds)
+            fn ($q) => $q->withoutGlobalScope(ShopIsolationScope::class)->whereIn('shop_id', $targetShopIds)
         )->count();
-        $geoBranches = Branch::withoutGlobalScopes()
+        $geoBranches = Branch::withoutGlobalScope(ShopIsolationScope::class)
             ->whereIn('shop_id', $targetShopIds)
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')

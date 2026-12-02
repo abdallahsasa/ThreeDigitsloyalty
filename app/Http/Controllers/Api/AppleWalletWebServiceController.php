@@ -48,11 +48,18 @@ class AppleWalletWebServiceController extends Controller
      */
     public function unregister(Request $request, string $deviceLibraryIdentifier, string $passTypeIdentifier, string $serialNumber)
     {
-        $card = $this->authorizePass($request, $serialNumber);
-        if (!$card) {
-            return response()->json(['error' => 'Unauthorized'], 401);
+        $rawAuth = $this->extractRawAuthHeader($request);
+        if ($rawAuth !== '') {
+            if (!str_starts_with($rawAuth, 'ApplePass ')) {
+                return response()->json(['error' => 'Unauthorized'], 401);
+            }
+            $token = trim(substr($rawAuth, strlen('ApplePass ')));
+            if ($token === '' || !hash_equals($serialNumber, $token)) {
+                return response()->json(['error' => 'Unauthorized'], 401);
+            }
         }
 
+        // Clean up registration and return 200 even if the underlying LoyaltyCard was already hard-deleted from DB
         WalletRegistration::where('device_library_identifier', $deviceLibraryIdentifier)
             ->where('pass_type_identifier', $passTypeIdentifier)
             ->where('serial_number', $serialNumber)
@@ -190,7 +197,7 @@ class AppleWalletWebServiceController extends Controller
         return $maxTs > 0 ? $maxTs : now()->getTimestamp();
     }
 
-    protected function authorizePass(Request $request, string $serialNumber): ?LoyaltyCard
+    protected function extractRawAuthHeader(Request $request): string
     {
         $authHeader = (string) (
             $request->header('Authorization')
@@ -203,6 +210,13 @@ class AppleWalletWebServiceController extends Controller
             $apacheHeaders = array_change_key_case((array) apache_request_headers(), CASE_LOWER);
             $authHeader = (string) ($apacheHeaders['authorization'] ?? '');
         }
+
+        return $authHeader;
+    }
+
+    protected function authorizePass(Request $request, string $serialNumber): ?LoyaltyCard
+    {
+        $authHeader = $this->extractRawAuthHeader($request);
 
         if (!str_starts_with($authHeader, 'ApplePass ')) {
             return null;

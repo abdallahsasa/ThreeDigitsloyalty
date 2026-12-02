@@ -34,7 +34,7 @@ class Branch extends Model
                     $walletService = app(WalletPassService::class);
                     $walletService->syncShopLocationsToGoogleClass((int) $branch->shop_id);
 
-                    LoyaltyCard::withoutGlobalScopes()
+                    LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
                         ->with(['customer', 'shop', 'campaign' => fn ($q) => $q->withoutGlobalScopes()])
                         ->where('shop_id', $branch->shop_id)
                         ->each(fn (LoyaltyCard $card) => $walletService->sendPassNotification($card));

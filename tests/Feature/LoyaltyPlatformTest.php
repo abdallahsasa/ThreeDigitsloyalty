@@ -1035,5 +1035,16 @@ class LoyaltyPlatformTest extends TestCase
 
         $this->assertSame('Happy Holidays!', $cardA->fresh()->wallet_message);
         $this->assertSame('Happy Holidays!', $cardB->fresh()->wallet_message);
+
+        // Soft-deleted cards are excluded from Admin WalletNotifications counts & broadcasts
+        $deletedCard = LoyaltyCard::create(['customer_id' => $cust->id, 'shop_id' => $shopA->id, 'campaign_id' => $campA->id, 'token' => Str::random(32), 'current_stamps_count' => 0, 'reward_status' => 'not_ready']);
+        $deletedCard->delete();
+
+        \Livewire\Livewire::test(\App\Filament\Pages\WalletNotifications::class)
+            ->set('selectedShopId', (string) $shopA->id)
+            ->assertViewHas('totalCards', 1)
+            ->call('sendLocationNotification');
+
+        $this->assertNull($deletedCard->fresh()->wallet_message);
     }
 }

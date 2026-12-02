@@ -17,6 +17,13 @@ class LoyaltyCard extends Model
 
     protected $guarded = [];
 
+    protected static function booted(): void
+    {
+        static::deleted(function (LoyaltyCard $card): void {
+            $card->walletRegistrations()->delete();
+        });
+    }
+
     protected function casts(): array
     {
         return [

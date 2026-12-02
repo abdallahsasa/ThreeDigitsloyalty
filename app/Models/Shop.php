@@ -142,7 +142,7 @@ class Shop extends Model
                     $walletService = app(\App\Services\WalletPassService::class);
                     $walletService->syncShopBrandingToGoogleClass($shop);
 
-                    LoyaltyCard::withoutGlobalScopes()
+                    LoyaltyCard::withoutGlobalScope(\App\Models\Scopes\ShopIsolationScope::class)
                         ->with(['customer', 'shop', 'campaign' => fn ($q) => $q->withoutGlobalScopes()])
                         ->where('shop_id', $shop->id)
                         ->each(fn (LoyaltyCard $card) => $walletService->sendPassNotification($card));

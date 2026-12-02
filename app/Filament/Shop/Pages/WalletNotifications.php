@@ -4,6 +4,7 @@ namespace App\Filament\Shop\Pages;
 
 use App\Models\Branch;
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\WalletRegistration;
 use App\Services\WalletPassService;
 use Filament\Facades\Filament;
@@ -68,7 +69,7 @@ class WalletNotifications extends Page
         $res = $walletService->sendNearbyBranchAlert($tenant, $branch);
         $isAr = app()->getLocale() === 'ar';
 
-        $appleDevices = WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScopes()->where('shop_id', $tenant->id))->count();
+        $appleDevices = WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScope(ShopIsolationScope::class)->where('shop_id', $tenant->id))->count();
 
         if ($res['cards'] > 0 && $appleDevices === 0 && $res['google_sent'] === 0) {
             Notification::make()
@@ -115,7 +116,7 @@ class WalletNotifications extends Page
 
         $walletService->syncShopLocationsToGoogleClass((int) $tenant->id);
 
-        $cards = LoyaltyCard::withoutGlobalScopes()
+        $cards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->with(['customer', 'shop', 'campaign'])
             ->where('shop_id', $tenant->id)
             ->get();
@@ -247,7 +248,7 @@ class WalletNotifications extends Page
             ? LoyaltyCard::where('shop_id', $tenant->id)->where('reward_status', 'not_ready')->count()
             : 0;
         $appleDevices = $tenant
-            ? WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScopes()->where('shop_id', $tenant->id))->count()
+            ? WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScope(ShopIsolationScope::class)->where('shop_id', $tenant->id))->count()
             : 0;
         $geoBranches = $tenant
             ? Branch::where('shop_id', $tenant->id)->whereNotNull('latitude')->whereNotNull('longitude')->count()

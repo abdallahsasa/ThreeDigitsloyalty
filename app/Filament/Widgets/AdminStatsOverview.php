@@ -22,10 +22,10 @@ class AdminStatsOverview extends BaseWidget
         $totalShops = Shop::count();
         $activeShops = Shop::where('status', 'active')->count();
         $totalCustomers = Customer::count();
-        $totalCards = LoyaltyCard::withoutGlobalScopes()->count();
+        $totalCards = LoyaltyCard::withoutGlobalScope(\App\Models\Scopes\ShopIsolationScope::class)->count();
         $totalStamps = LoyaltyTransaction::withoutGlobalScopes()->whereIn('type', ['purchase', 'reward_unlocked'])->count();
         $totalRedeemed = LoyaltyTransaction::withoutGlobalScopes()->where('type', 'reward_redeemed')->count();
-        $appleDevices = WalletRegistration::count();
+        $appleDevices = WalletRegistration::whereHas('loyaltyCard', fn ($q) => $q->withoutGlobalScope(\App\Models\Scopes\ShopIsolationScope::class))->count();
         $todayErrors = $this->countTodayErrors();
 
         return [

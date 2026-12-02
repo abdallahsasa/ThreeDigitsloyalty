@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Branch;
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\Shop;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\File;
@@ -469,7 +470,7 @@ class WalletPassService
      */
     public function sendStampCompletionReminders(Shop $shop): array
     {
-        $cards = LoyaltyCard::withoutGlobalScopes()
+        $cards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->with(['customer', 'shop', 'campaign' => fn ($q) => $q->withoutGlobalScopes()])
             ->where('shop_id', $shop->id)
             ->where('reward_status', 'not_ready')
@@ -503,7 +504,7 @@ class WalletPassService
     public function sendNearbyBranchAlert(Shop $shop, ?Branch $branch = null): array
     {
         if (! $branch) {
-            $branch = Branch::withoutGlobalScopes()
+            $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)
                 ->where('shop_id', $shop->id)
                 ->where('status', 'active')
                 ->orderByRaw('CASE WHEN nearby_message IS NOT NULL AND nearby_message != "" THEN 0 ELSE 1 END')
@@ -525,7 +526,7 @@ class WalletPassService
             ? "{$shop->name} — {$branch->name}"
             : $shop->name;
 
-        $cards = LoyaltyCard::withoutGlobalScopes()
+        $cards = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->with(['customer', 'shop', 'campaign'])
             ->where('shop_id', $shop->id)
             ->get();
@@ -559,7 +560,7 @@ class WalletPassService
 
     protected function resolveShopLocations(LoyaltyCard $card): array
     {
-        $branches = Branch::withoutGlobalScopes()
+        $branches = Branch::withoutGlobalScope(ShopIsolationScope::class)
             ->where('shop_id', $card->shop_id)
             ->where('status', 'active')
             ->whereNotNull('latitude')
@@ -590,7 +591,7 @@ class WalletPassService
 
     protected function resolveGoogleLocations(LoyaltyCard $card): array
     {
-        return Branch::withoutGlobalScopes()
+        return Branch::withoutGlobalScope(ShopIsolationScope::class)
             ->where('shop_id', $card->shop_id)
             ->where('status', 'active')
             ->whereNotNull('latitude')
@@ -872,7 +873,7 @@ class WalletPassService
             $classId = "{$issuerId}.{$classSuffix}_{$shopId}";
             Cache::forget('google_wallet_class_ready_' . md5($classId));
 
-            $locations = Branch::withoutGlobalScopes()
+            $locations = Branch::withoutGlobalScope(ShopIsolationScope::class)
                 ->where('shop_id', $shopId)
                 ->where('status', 'active')
                 ->whereNotNull('latitude')
