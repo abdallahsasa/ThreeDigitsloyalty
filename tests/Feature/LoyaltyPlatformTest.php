@@ -950,6 +950,14 @@ class LoyaltyPlatformTest extends TestCase
         ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}")
             ->assertStatus(304);
 
+        // Even if updated_at is bumped without changing pass content, If-Modified-Since still returns 304 Not Modified
+        $card->forceFill(['updated_at' => now()->addMinutes(5)])->save();
+        $this->withHeaders([
+            'Authorization' => "ApplePass {$card->token}",
+            'If-Modified-Since' => $lastModified,
+        ])->get("/api/apple-wallet/v1/passes/pass.com.threedigitsoftware.loyalty/{$card->token}")
+            ->assertStatus(304);
+
         // listUpdates with passesUpdatedSince equal to lastUpdated must return 204 No Content
         $updatesRes = $this->getJson("/api/apple-wallet/v1/devices/dev_apache_1/registrations/pass.com.threedigitsoftware.loyalty");
         $updatesRes->assertStatus(200);

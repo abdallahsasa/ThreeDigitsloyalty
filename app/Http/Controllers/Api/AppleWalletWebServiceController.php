@@ -5,10 +5,12 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Branch;
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\WalletRegistration;
 use App\Services\WalletPassService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 class AppleWalletWebServiceController extends Controller
@@ -132,20 +134,47 @@ class AppleWalletWebServiceController extends Controller
             'campaign' => fn ($q) => $q->withoutGlobalScopes(),
         ]);
 
-        $lastModifiedTs = $this->resolveEffectiveTimestamp($card);
-        $lastModifiedHeader = gmdate('D, d M Y H:i:s', $lastModifiedTs) . ' GMT';
+        $qrUrl = route('loyalty-card.show', $card->token);
+        $rawLastModifiedTs = $this->resolveEffectiveTimestamp($card);
 
-        // Honor If-Modified-Since per Apple PassKit Web Service spec (return 304 Not Modified if unchanged)
+        // Compute deterministic content fingerprint of pass.json + visual assets so we NEVER return 200 with unchanged pass data
+        $contentHash = sha1(json_encode([
+            'payload' => $walletService->buildApplePassPayload($card, $qrUrl),
+            'logo' => $card->shop?->logo,
+            'bg' => $card->shop?->resolvedCardBgColor(),
+            'accent' => $card->shop?->resolvedCardAccentColor(),
+            'stamps' => $card->current_stamps_count,
+            'status' => $card->reward_status,
+        ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
+
+        $cacheKey = "apple_wallet_pass_state_{$card->id}";
+        $cachedState = Cache::get($cacheKey);
+        $contentUnchanged = is_array($cachedState) && ($cachedState['hash'] ?? null) === $contentHash;
+
+        // If pass contents are byte-for-byte identical to the last served pass, keep the previous Last-Modified timestamp
+        $effectiveTs = $contentUnchanged
+            ? (int) ($cachedState['ts'] ?? $rawLastModifiedTs)
+            : max($rawLastModifiedTs, is_array($cachedState) ? ((int) ($cachedState['ts'] ?? 0) + 1) : $rawLastModifiedTs);
+
+        $lastModifiedHeader = gmdate('D, d M Y H:i:s', $effectiveTs) . ' GMT';
+
+        // Honor If-Modified-Since per Apple PassKit Web Service spec (including Apache/LiteSpeed fallback)
         $ifModifiedSince = (string) (
             $request->header('If-Modified-Since')
             ?: $request->server('HTTP_IF_MODIFIED_SINCE')
             ?: $request->server('REDIRECT_HTTP_IF_MODIFIED_SINCE')
-            ?: ''
+            ?: ($_SERVER['HTTP_IF_MODIFIED_SINCE'] ?? $_SERVER['REDIRECT_HTTP_IF_MODIFIED_SINCE'] ?? '')
         );
-        if (!empty($ifModifiedSince)) {
+
+        if ($ifModifiedSince === '' && function_exists('apache_request_headers')) {
+            $apacheHeaders = array_change_key_case((array) apache_request_headers(), CASE_LOWER);
+            $ifModifiedSince = (string) ($apacheHeaders['if-modified-since'] ?? '');
+        }
+
+        if ($ifModifiedSince !== '') {
             try {
                 $sinceTs = Carbon::parse($ifModifiedSince)->getTimestamp();
-                if ($lastModifiedTs <= $sinceTs) {
+                if ($contentUnchanged || $effectiveTs <= $sinceTs) {
                     return response('', 304, [
                         'Last-Modified' => $lastModifiedHeader,
                     ]);
@@ -155,7 +184,8 @@ class AppleWalletWebServiceController extends Controller
             }
         }
 
-        $qrUrl = route('loyalty-card.show', $card->token);
+        Cache::put($cacheKey, ['hash' => $contentHash, 'ts' => $effectiveTs], now()->addDays(30));
+
         $pkpassBinary = $walletService->generateApplePkpass($card, $qrUrl);
 
         return response($pkpassBinary, 200, [
@@ -184,7 +214,7 @@ class AppleWalletWebServiceController extends Controller
             $card->campaign?->updated_at?->getTimestamp() ?? 0,
         ];
 
-        $branchUpdated = Branch::withoutGlobalScopes()
+        $branchUpdated = Branch::withoutGlobalScope(ShopIsolationScope::class)
             ->where('shop_id', $card->shop_id)
             ->max('updated_at');
 
