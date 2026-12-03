@@ -13,6 +13,14 @@ if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php'))
 // Register the Composer autoloader...
 require __DIR__.'/../vendor/autoload.php';
 
+// Normalize SCRIPT_NAME / PHP_SELF when shared hosting routes from project root into /public
+if (isset($_SERVER['SCRIPT_NAME']) && str_starts_with($_SERVER['SCRIPT_NAME'], '/public/')) {
+    $_SERVER['SCRIPT_NAME'] = substr($_SERVER['SCRIPT_NAME'], 7);
+}
+if (isset($_SERVER['PHP_SELF']) && str_starts_with($_SERVER['PHP_SELF'], '/public/')) {
+    $_SERVER['PHP_SELF'] = substr($_SERVER['PHP_SELF'], 7);
+}
+
 // Bootstrap Laravel and handle the request...
 /** @var Application $app */
 $app = require_once __DIR__.'/../bootstrap/app.php';
