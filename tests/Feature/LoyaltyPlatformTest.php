@@ -1158,5 +1158,25 @@ class LoyaltyPlatformTest extends TestCase
 
         $this->assertSame($card->id, $scanner->get('scannedCard')?->id);
         $scanner->assertSee('1996-05-14');
+
+        // 5. Broadcast & Nearby Notification Templates work in Shop WalletNotifications and allow custom overrides
+        $branch = \App\Models\Branch::create([
+            'shop_id' => $shop->id,
+            'name' => 'Roast Main',
+            'latitude' => 33.5138,
+            'longitude' => 36.2765,
+            'status' => 'active',
+        ]);
+
+        \Livewire\Livewire::test(\App\Filament\Shop\Pages\WalletNotifications::class)
+            ->call('applyBroadcastTemplate', 'double_stamps')
+            ->assertSet('messageText', \App\Support\NotificationTemplates::broadcast($shop->name)['double_stamps']['message'])
+            ->call('applyNearbyTemplate', 'reward_waiting')
+            ->set('selectedBranchId', $branch->id)
+            ->call('sendLocationNotification');
+
+        $expectedNearby = \App\Support\NotificationTemplates::nearby($shop->name)['reward_waiting']['message'];
+        $this->assertSame($expectedNearby, $branch->fresh()->nearby_message);
+        $this->assertSame($expectedNearby, $card->fresh()->wallet_message);
     }
 }

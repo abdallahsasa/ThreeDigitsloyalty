@@ -66,7 +66,27 @@ class BranchResource extends Resource
             Hidden::make('latitude')->dehydrated(true),
             Hidden::make('longitude')->dehydrated(true),
             View::make('filament.shop.components.branch-map-picker')->columnSpanFull(),
-            TextInput::make('nearby_message')->maxLength(160),
+            Select::make('nearby_template')
+                ->label(fn () => app()->getLocale() === 'ar' ? 'قالب جاهز لرسالة القرب (اختياري)' : 'Quick Nearby Message Template (optional)')
+                ->placeholder(fn () => app()->getLocale() === 'ar' ? 'اختر قالباً جاهزاً أو اكتب رسالتك بالأسفل...' : 'Choose a ready template or write custom text below...')
+                ->options(fn (callable $get) => \App\Support\NotificationTemplates::nearbySelectOptions(
+                    $get('shop_id') ? (\App\Models\Shop::where('id', $get('shop_id'))->value('name') ?? '') : ''
+                ))
+                ->dehydrated(false)
+                ->live()
+                ->afterStateUpdated(function (?string $state, callable $set, callable $get): void {
+                    if (! $state) {
+                        return;
+                    }
+                    $shopName = $get('shop_id') ? (\App\Models\Shop::where('id', $get('shop_id'))->value('name') ?? '') : '';
+                    $templates = \App\Support\NotificationTemplates::nearby($shopName);
+                    if (isset($templates[$state])) {
+                        $set('nearby_message', $templates[$state]['message']);
+                    }
+                }),
+            TextInput::make('nearby_message')
+                ->label(fn () => app()->getLocale() === 'ar' ? 'رسالة القرب (شاشة القفل)' : 'Nearby Lock-Screen Message')
+                ->maxLength(120),
             TextInput::make('phone')->tel(),
             Select::make('manager_id')->label('Branch Manager')->relationship('manager', 'name')->searchable()->preload(),
             Select::make('status')->options([

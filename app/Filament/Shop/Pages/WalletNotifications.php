@@ -28,6 +28,8 @@ class WalletNotifications extends Page
 
     public ?int $selectedBranchId = null;
 
+    public string $nearbyMessageText = '';
+
     public static function canAccess(): bool
     {
         return auth()->user()?->hasAnyRole(['Super Admin', 'Shop Owner', 'Branch Manager']) ?? false;
@@ -49,10 +51,48 @@ class WalletNotifications extends Page
         $this->titleText = $tenant ? $tenant->name : 'ThreeDigits Loyalty';
         $this->testEmail = (string) (auth()->user()?->email ?? '');
         if ($tenant) {
-            $this->selectedBranchId = Branch::where('shop_id', $tenant->id)
+            $branch = Branch::where('shop_id', $tenant->id)
                 ->where('status', 'active')
-                ->value('id');
+                ->first();
+            $this->selectedBranchId = $branch?->id;
+            $this->nearbyMessageText = (string) ($branch?->nearby_message ?? '');
         }
+    }
+
+    public function updatedSelectedBranchId($value): void
+    {
+        $tenant = Filament::getTenant();
+        if (! $tenant || ! $value) {
+            return;
+        }
+
+        $branch = Branch::where('shop_id', $tenant->id)->find((int) $value);
+        if (filled($branch?->nearby_message)) {
+            $this->nearbyMessageText = (string) $branch->nearby_message;
+        }
+    }
+
+    public function applyBroadcastTemplate(string $templateKey): void
+    {
+        $tenant = Filament::getTenant();
+        $templates = \App\Support\NotificationTemplates::broadcast($tenant?->name ?? '');
+        if (! isset($templates[$templateKey])) {
+            return;
+        }
+
+        $this->titleText = $templates[$templateKey]['title'];
+        $this->messageText = $templates[$templateKey]['message'];
+    }
+
+    public function applyNearbyTemplate(string $templateKey): void
+    {
+        $tenant = Filament::getTenant();
+        $templates = \App\Support\NotificationTemplates::nearby($tenant?->name ?? '');
+        if (! isset($templates[$templateKey])) {
+            return;
+        }
+
+        $this->nearbyMessageText = $templates[$templateKey]['message'];
     }
 
     public function sendLocationNotification(WalletPassService $walletService): void
@@ -64,7 +104,14 @@ class WalletNotifications extends Page
 
         $branch = $this->selectedBranchId
             ? Branch::where('shop_id', $tenant->id)->find($this->selectedBranchId)
-            : null;
+            : Branch::where('shop_id', $tenant->id)->where('status', 'active')->first();
+
+        // Save custom or template nearby message onto the branch before pushing so Apple/Google geofences stay in sync
+        $customNearby = trim($this->nearbyMessageText);
+        if ($branch && $customNearby !== '' && $branch->nearby_message !== $customNearby) {
+            $branch->updateQuietly(['nearby_message' => mb_substr($customNearby, 0, 160)]);
+            $branch->refresh();
+        }
 
         $res = $walletService->sendNearbyBranchAlert($tenant, $branch);
         $isAr = app()->getLocale() === 'ar';
@@ -266,6 +313,8 @@ class WalletNotifications extends Page
         return [
             'shop' => $tenant,
             'branches' => $branches,
+            'broadcastTemplates' => \App\Support\NotificationTemplates::broadcast($tenant?->name ?? ''),
+            'nearbyTemplates' => \App\Support\NotificationTemplates::nearby($tenant?->name ?? ''),
             'totalCards' => $totalCards,
             'incompleteCards' => $incompleteCards,
             'appleDevices' => $appleDevices,

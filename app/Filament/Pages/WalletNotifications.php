@@ -33,6 +33,8 @@ class WalletNotifications extends Page
 
     public string $messageText = '';
 
+    public string $nearbyMessageText = '';
+
     public string $testEmail = '';
 
     public static function canAccess(): bool
@@ -68,10 +70,12 @@ class WalletNotifications extends Page
             $shop = Shop::find((int) $value);
             if ($shop) {
                 $this->titleText = $shop->name;
-                $this->selectedBranchId = Branch::withoutGlobalScope(ShopIsolationScope::class)
+                $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)
                     ->where('shop_id', $shop->id)
                     ->where('status', 'active')
-                    ->value('id');
+                    ->first();
+                $this->selectedBranchId = $branch?->id;
+                $this->nearbyMessageText = (string) ($branch?->nearby_message ?? '');
 
                 return;
             }
@@ -79,6 +83,46 @@ class WalletNotifications extends Page
 
         $this->titleText = 'ThreeDigits Loyalty';
         $this->selectedBranchId = null;
+        $this->nearbyMessageText = '';
+    }
+
+    public function updatedSelectedBranchId($value): void
+    {
+        if (! $value) {
+            return;
+        }
+
+        $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)->find((int) $value);
+        if (filled($branch?->nearby_message)) {
+            $this->nearbyMessageText = (string) $branch->nearby_message;
+        }
+    }
+
+    public function applyBroadcastTemplate(string $templateKey): void
+    {
+        $shopName = ($this->selectedShopId !== 'all' && ctype_digit($this->selectedShopId))
+            ? (Shop::where('id', (int) $this->selectedShopId)->value('name') ?? '')
+            : '';
+        $templates = \App\Support\NotificationTemplates::broadcast($shopName);
+        if (! isset($templates[$templateKey])) {
+            return;
+        }
+
+        $this->titleText = $templates[$templateKey]['title'];
+        $this->messageText = $templates[$templateKey]['message'];
+    }
+
+    public function applyNearbyTemplate(string $templateKey): void
+    {
+        $shopName = ($this->selectedShopId !== 'all' && ctype_digit($this->selectedShopId))
+            ? (Shop::where('id', (int) $this->selectedShopId)->value('name') ?? '')
+            : '';
+        $templates = \App\Support\NotificationTemplates::nearby($shopName);
+        if (! isset($templates[$templateKey])) {
+            return;
+        }
+
+        $this->nearbyMessageText = $templates[$templateKey]['message'];
     }
 
     /**
@@ -105,12 +149,24 @@ class WalletNotifications extends Page
         $googleSent = 0;
         $lastMessage = '';
 
+        $customNearby = trim($this->nearbyMessageText);
+
         foreach ($shops as $shop) {
             $branch = null;
             if ($shops->count() === 1 && $this->selectedBranchId) {
                 $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)
                     ->where('shop_id', $shop->id)
                     ->find($this->selectedBranchId);
+            } else {
+                $branch = Branch::withoutGlobalScope(ShopIsolationScope::class)
+                    ->where('shop_id', $shop->id)
+                    ->where('status', 'active')
+                    ->first();
+            }
+
+            if ($branch && $customNearby !== '' && $branch->nearby_message !== $customNearby) {
+                $branch->updateQuietly(['nearby_message' => mb_substr($customNearby, 0, 160)]);
+                $branch->refresh();
             }
 
             $res = $walletService->sendNearbyBranchAlert($shop, $branch);
@@ -324,9 +380,15 @@ class WalletNotifications extends Page
             $pendingJobs = DB::table('jobs')->count();
         }
 
+        $activeShopName = ($this->selectedShopId !== 'all' && ctype_digit($this->selectedShopId))
+            ? ($shops->firstWhere('id', (int) $this->selectedShopId)?->name ?? '')
+            : '';
+
         return [
             'shops' => $shops,
             'branches' => $branches,
+            'broadcastTemplates' => \App\Support\NotificationTemplates::broadcast($activeShopName),
+            'nearbyTemplates' => \App\Support\NotificationTemplates::nearby($activeShopName),
             'totalCards' => $totalCards,
             'incompleteCards' => $incompleteCards,
             'appleDevices' => $appleDevices,

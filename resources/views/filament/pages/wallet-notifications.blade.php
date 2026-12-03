@@ -62,7 +62,7 @@
                     <label style="display: block; font-size: 0.84rem; font-weight: 700; margin-bottom: 0.35rem;">
                         {{ $isAr ? 'اختر الفرع:' : 'Select Branch:' }}
                     </label>
-                    <select wire:model="selectedBranchId"
+                    <select wire:model.live="selectedBranchId"
                             style="width: 100%; max-width: 420px; padding: 0.6rem 0.85rem; border-radius: 10px; border: 1px solid rgba(148,163,184,0.35); background: transparent;">
                         @foreach($branches as $b)
                             <option value="{{ $b->id }}">
@@ -72,6 +72,31 @@
                     </select>
                 </div>
             @endif
+
+            {{-- Nearby Message Templates + Custom Input --}}
+            <div style="margin-bottom: 1rem;">
+                <div style="font-size: 0.82rem; font-weight: 700; margin-bottom: 0.45rem; color: #94a3b8;">
+                    {{ $isAr ? 'قوالب جاهزة لرسالة القرب (اضغط للاختيار أو اكتب رسالتك الخاصة بالأسفل):' : 'Quick Nearby Message Templates (click to fill, or write your own below):' }}
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 0.75rem;">
+                    @foreach($nearbyTemplates as $tplKey => $tpl)
+                        <button type="button"
+                                wire:click="applyNearbyTemplate('{{ $tplKey }}')"
+                                style="padding: 0.38rem 0.78rem; border-radius: 999px; border: 1px solid rgba(116, 62, 226, 0.38); background: rgba(116, 62, 226, 0.08); color: inherit; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
+                            {{ $tpl['label'] }}
+                        </button>
+                    @endforeach
+                </div>
+
+                <label style="display: block; font-size: 0.84rem; font-weight: 700; margin-bottom: 0.35rem;">
+                    {{ $isAr ? 'نص رسالة القرب (تُحفظ للفرع وتُرسل فوراً):' : 'Nearby Message Text (saved to branch & pushed now):' }}
+                </label>
+                <input type="text"
+                       wire:model="nearbyMessageText"
+                       maxlength="120"
+                       placeholder="{{ $isAr ? 'اختر قالباً أعلاه أو اكتب رسالة قرب مخصصة...' : 'Pick a template above or type a custom nearby message...' }}"
+                       style="width: 100%; padding: 0.68rem 0.9rem; border-radius: 10px; border: 1px solid rgba(148,163,184,0.35); background: transparent;">
+            </div>
 
             <div style="display: flex; flex-wrap: wrap; gap: 0.65rem; align-items: center;">
                 <button type="button"
@@ -135,6 +160,21 @@
             <x-slot name="heading">
                 {{ $isAr ? 'إرسال إشعار مخصص لمحفظة العملاء' : 'Send Custom Wallet Broadcast' }}
             </x-slot>
+
+            <div style="margin-bottom: 1rem;">
+                <div style="font-size: 0.82rem; font-weight: 700; margin-bottom: 0.45rem; color: #94a3b8;">
+                    {{ $isAr ? 'قوالب إشعارات جاهزة (اضغط لتعبئة العنوان والرسالة أو اكتب رسالتك الخاصة):' : 'Quick Broadcast Templates (click to fill title & message, or write your own):' }}
+                </div>
+                <div style="display: flex; flex-wrap: wrap; gap: 0.45rem;">
+                    @foreach($broadcastTemplates as $tplKey => $tpl)
+                        <button type="button"
+                                wire:click="applyBroadcastTemplate('{{ $tplKey }}')"
+                                style="padding: 0.38rem 0.78rem; border-radius: 999px; border: 1px solid rgba(116, 62, 226, 0.38); background: rgba(116, 62, 226, 0.08); color: inherit; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
+                            {{ $tpl['label'] }}
+                        </button>
+                    @endforeach
+                </div>
+            </div>
 
             <form wire:submit.prevent="sendBroadcast" style="display: flex; flex-direction: column; gap: 1rem;">
                 <div>
