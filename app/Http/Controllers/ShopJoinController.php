@@ -62,33 +62,31 @@ class ShopJoinController extends Controller
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['nullable', 'email', 'max:255'],
+            'birthday' => ['nullable', 'date', 'before_or_equal:today', 'after:1900-01-01'],
             'country_code' => ['nullable', 'string', 'regex:/^\+\d{1,4}$/'],
             'phone' => ['required', 'string', 'max:40'],
         ]);
 
-        $rawPhone = trim((string) $validated['phone']);
-        $countryCode = isset($validated['country_code']) ? trim((string) $validated['country_code']) : '';
+        $phoneCheck = \App\Support\PhoneMask::normalizeAndValidate(
+            $validated['country_code'] ?? null,
+            (string) $validated['phone'],
+            app()->getLocale()
+        );
 
-        // Normalize to strict E.164 phone format (digits only with leading +)
-        if ($countryCode !== '' && !str_starts_with($rawPhone, '+')) {
-            $localDigits = preg_replace('/\D+/', '', $rawPhone);
-            $localDigits = ltrim((string) $localDigits, '0');
-            $phone = $countryCode . $localDigits;
-        } else {
-            $digitsOnly = preg_replace('/\D+/', '', $rawPhone);
-            $phone = ($digitsOnly !== '' ? '+' . $digitsOnly : '');
-        }
-
-        if (!preg_match('/^\+[1-9]\d{6,14}$/', $phone)) {
+        if (! $phoneCheck['valid']) {
             return back()
-                ->withErrors(['phone' => app()->getLocale() === 'ar'
-                    ? 'يرجى إدخال رقم هاتف صحيح بالأرقام فقط.'
-                    : 'Please enter a valid phone number using digits only.'])
+                ->withErrors(['phone' => $phoneCheck['error']])
                 ->withInput();
         }
 
+        $phone = $phoneCheck['e164'];
+
         $emailInput = isset($validated['email']) && trim((string) $validated['email']) !== ''
             ? trim((string) $validated['email'])
+            : null;
+
+        $birthdayInput = isset($validated['birthday']) && trim((string) $validated['birthday']) !== ''
+            ? \Carbon\Carbon::parse((string) $validated['birthday'])->format('Y-m-d')
             : null;
 
         $existingCustomer = Customer::withTrashed()->where('phone', $phone)->first();
@@ -98,6 +96,7 @@ class ShopJoinController extends Controller
             [
                 'name' => trim($validated['name']),
                 'email' => $emailInput ?? $existingCustomer?->email,
+                'birthday' => $birthdayInput ?? $existingCustomer?->formattedBirthday(),
                 'language' => 'ar',
                 'status' => 'active',
             ]

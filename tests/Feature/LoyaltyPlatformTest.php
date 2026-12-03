@@ -1047,4 +1047,108 @@ class LoyaltyPlatformTest extends TestCase
 
         $this->assertNull($deletedCard->fresh()->wallet_message);
     }
+
+    public function test_birthday_country_phone_mask_google_wallet_parity_and_qr_scanner_phone_autocomplete(): void
+    {
+        Mail::fake();
+
+        $shop = Shop::create([
+            'name' => 'Roast & Co Coffee',
+            'status' => 'active',
+            'card_bg_color' => '#2C1B18',
+            'card_accent_color' => '#8E3B20',
+            'card_text_color' => '#FFFFFF',
+        ]);
+        $campaign = LoyaltyCampaign::create([
+            'shop_id' => $shop->id,
+            'name' => 'Roast Club',
+            'required_purchases_count' => 8,
+            'reward_name' => 'Free Cortado',
+            'status' => 'active',
+        ]);
+
+        // 1. Invalid phone length / prefix for Syria (+963 requires 9 digits starting with 9) is rejected cleanly
+        $this->from(route('shop.join', $shop->slug))
+            ->post(route('shop.join.store', $shop->slug), [
+                'name' => 'Bad Phone User',
+                'country_code' => '+963',
+                'phone' => '123 45',
+            ])
+            ->assertRedirect(route('shop.join', $shop->slug))
+            ->assertSessionHasErrors('phone');
+
+        // 2. Masked Syrian phone ('944 556 677') + birthday ('1996-05-14') registers customer & renders birthday on loyalty card
+        $joinRes = $this->post(route('shop.join.store', $shop->slug), [
+            'name' => 'Nour Al-Sham',
+            'email' => 'nour@example.test',
+            'birthday' => '1996-05-14',
+            'country_code' => '+963',
+            'phone' => '944 556 677',
+        ]);
+
+        $customer = Customer::where('phone', '+963944556677')->firstOrFail();
+        $this->assertSame('1996-05-14', $customer->formattedBirthday());
+
+        $card = LoyaltyCard::withoutGlobalScopes()
+            ->where('customer_id', $customer->id)
+            ->where('shop_id', $shop->id)
+            ->firstOrFail();
+
+        $joinRes->assertRedirect(route('loyalty-card.show', ['token' => $card->token, 'joined' => 1]));
+
+        $this->get(route('loyalty-card.show', $card->token))
+            ->assertStatus(200)
+            ->assertSee('Nour Al-Sham')
+            ->assertSee('1996-05-14');
+
+        // 3. Apple Wallet & Google Wallet parity: both contain BIRTHDAY, STAMPS, REWARD, custom colors, and visual stamp strip image
+        $this->getJson(route('loyalty-card.apple-payload', $card->token))
+            ->assertStatus(200)
+            ->assertJsonPath('storeCard.secondaryFields.1.key', 'birthday')
+            ->assertJsonPath('storeCard.secondaryFields.1.value', '1996-05-14');
+
+        $this->get(route('loyalty-card.wallet-strip', $card->token))
+            ->assertStatus(200)
+            ->assertHeader('Content-Type', 'image/png');
+
+        $googleSaveUrl = app(\App\Services\WalletPassService::class)
+            ->generateGoogleWalletSaveUrl($card->load(['customer', 'shop', 'campaign']), route('loyalty-card.show', $card->token));
+        $jwt = substr($googleSaveUrl, strlen('https://pay.google.com/gp/v/save/'));
+        $jwtParts = explode('.', $jwt);
+        $claims = json_decode((string) base64_decode(strtr($jwtParts[1], '-_', '+/')), true);
+
+        $gClass = $claims['payload']['loyaltyClasses'][0];
+        $gObj = $claims['payload']['loyaltyObjects'][0];
+
+        $this->assertSame('#2C1B18', $gClass['hexBackgroundColor']);
+        $this->assertSame('0 / 8', $gObj['loyaltyPoints']['balance']['string']);
+        $this->assertSame('Free Cortado', $gObj['secondaryLoyaltyPoints']['balance']['string']);
+        $this->assertStringContainsString("/card/{$card->token}/wallet/strip.png", $gObj['heroImage']['sourceUri']['uri']);
+
+        $headersById = collect($gObj['textModulesData'])->keyBy('id');
+        $this->assertSame('1996-05-14', $headersById['birthday']['body']);
+        $this->assertSame('Nour Al-Sham', $headersById['member']['body']);
+
+        // 4. Shop Owner QRScanner phone autocomplete shows matching options on partial digits & selects card in 1 click
+        $owner = User::create([
+            'name' => 'Roast Owner',
+            'email' => 'owner@roast.test',
+            'password' => bcrypt('password123'),
+            'shop_id' => $shop->id,
+        ]);
+        $owner->assignRole('Shop Owner');
+
+        $this->actingAs($owner);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('shop'));
+        \Filament\Facades\Filament::setTenant($shop);
+
+        $scanner = \Livewire\Livewire::test(\App\Filament\Shop\Pages\QRScanner::class)
+            ->set('phone', '094455')
+            ->assertSee('Nour Al-Sham')
+            ->assertSee('+963944556677')
+            ->call('selectCard', $card->id);
+
+        $this->assertSame($card->id, $scanner->get('scannedCard')?->id);
+        $scanner->assertSee('1996-05-14');
+    }
 }

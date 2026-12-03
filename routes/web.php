@@ -62,6 +62,8 @@ Route::get('/card/{token}/manifest.json', [LoyaltyCardController::class, 'manife
 Route::get('/card/{token}/wallet/apple', [LoyaltyCardController::class, 'downloadApplePass'])->name('loyalty-card.apple-pass');
 Route::get('/card/{token}/wallet/google', [LoyaltyCardController::class, 'redirectToGoogleWallet'])->name('loyalty-card.google-pass');
 Route::get('/card/{token}/wallet/apple-payload', [LoyaltyCardController::class, 'applePassPayload'])->name('loyalty-card.apple-payload');
+Route::get('/card/{token}/wallet/strip.png', [LoyaltyCardController::class, 'walletStripImage'])->name('loyalty-card.wallet-strip');
+Route::get('/card/{token}/wallet/logo.png', [LoyaltyCardController::class, 'walletLogoImage'])->name('loyalty-card.wallet-logo');
 
 Route::get('/lang/{locale}', function (Request $request, $locale) {
     if (in_array($locale, ['en', 'ar'], true)) {

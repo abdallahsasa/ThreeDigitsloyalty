@@ -37,6 +37,7 @@ class WalletPassService
 
         $latestMessageLabel = $card->wallet_message_title ?: 'LATEST UPDATE';
         $rewardDisplay = ($card->campaign->reward_name ?? 'Free Reward') . ($card->reward_status === 'ready' ? ' ✓' : '');
+        $birthdayStr = $card->customer?->formattedBirthday();
 
         $backFields = [
             [
@@ -49,21 +50,53 @@ class WalletPassService
                 'label' => 'STATUS',
                 'value' => $statusText,
             ],
-            [
-                'key' => 'pass_url',
-                'label' => 'Digital Pass URL',
-                'value' => $qrUrl,
-            ],
-            [
-                'key' => 'powered_by',
-                'label' => 'Powered By',
-                'value' => 'ThreeDigits Loyalty',
-            ],
+        ];
+
+        if ($birthdayStr) {
+            $backFields[] = [
+                'key' => 'birthday_back',
+                'label' => 'BIRTHDAY',
+                'value' => $birthdayStr,
+            ];
+        }
+
+        $backFields[] = [
+            'key' => 'pass_url',
+            'label' => 'Digital Pass URL',
+            'value' => $qrUrl,
+        ];
+        $backFields[] = [
+            'key' => 'powered_by',
+            'label' => 'Powered By',
+            'value' => 'ThreeDigits Loyalty',
         ];
 
         $bgRgb = $this->hexToRgbTuple($card->shop->resolvedCardBgColor(), [10, 15, 44]);
         $fgRgb = $this->hexToRgbTuple($card->shop->resolvedCardTextColor(), [248, 250, 252]);
         $accentRgb = $this->hexToRgbTuple($card->shop->resolvedCardAccentColor(), [196, 181, 253]);
+
+        $secondaryFields = [
+            [
+                'key' => 'customer',
+                'label' => 'MEMBER',
+                'value' => $card->customer?->name ?? 'Store Member',
+            ],
+        ];
+
+        if ($birthdayStr) {
+            $secondaryFields[] = [
+                'key' => 'birthday',
+                'label' => 'BIRTHDAY',
+                'value' => $birthdayStr,
+            ];
+        }
+
+        $secondaryFields[] = [
+            'key' => 'reward',
+            'label' => 'REWARD',
+            'value' => $rewardDisplay,
+            'changeMessage' => 'Reward: %@',
+        ];
 
         $payload = [
             'formatVersion' => 1,
@@ -102,19 +135,7 @@ class WalletPassService
                     ],
                 ],
                 'primaryFields' => [],
-                'secondaryFields' => [
-                    [
-                        'key' => 'customer',
-                        'label' => 'MEMBER',
-                        'value' => $card->customer?->name ?? 'Store Member',
-                    ],
-                    [
-                        'key' => 'reward',
-                        'label' => 'REWARD',
-                        'value' => $rewardDisplay,
-                        'changeMessage' => 'Reward: %@',
-                    ],
-                ],
+                'secondaryFields' => $secondaryFields,
                 // Front-facing auxiliaryFields (max 4 combined with secondaryFields) is REQUIRED on iOS 17/18+ for changeMessage to trigger a Lock Screen notification banner
                 'auxiliaryFields' => [
                     [
@@ -266,28 +287,114 @@ class WalletPassService
     }
 
     /**
-     * Build the Google Wallet "Save to Google Wallet" URL (https://pay.google.com/gp/v/save/{jwt})
-     * signed with RS256.
+     * Render a standalone PNG byte string of the visual stamp-progress strip (shared by Apple Wallet & Google Wallet heroImage).
      */
-    public function generateGoogleWalletSaveUrl(LoyaltyCard $card, string $qrUrl): string
+    public function renderStampStripPng(LoyaltyCard $card, int $width = 1032, int $height = 336): string
     {
-        $issuerId = config('services.wallet.google_issuer_id') ?: '3388000000022222222';
-        $classSuffix = preg_replace('/[^a-zA-Z0-9_.-]/', '_', config('services.wallet.google_class_suffix', 'threedigits_loyalty_pass'));
-        $classId = "{$issuerId}.{$classSuffix}_{$card->shop_id}";
-        $objectId = "{$issuerId}.card_{$card->id}_" . preg_replace('/[^a-zA-Z0-9_.-]/', '', $card->token);
-        $required = max(1, (int) ($card->campaign->required_purchases_count ?? 1));
+        $tmpFile = storage_path('app/wallet/tmp/strip-' . Str::uuid() . '.png');
+        File::ensureDirectoryExists(dirname($tmpFile));
 
-        [$clientEmail, $privateKeyPem] = $this->resolveGoogleServiceAccountCredentials();
+        try {
+            $this->writeStampStripPng($card, $tmpFile, $width, $height);
 
-        $logoUrl = $card->shop->logo_url ?: asset('images/logo-icon.png');
-        if (!str_starts_with($logoUrl, 'https://')) {
-            $logoUrl = 'https://loylty.threedigitsoftware.com/images/logo-icon.png';
+            return (string) file_get_contents($tmpFile);
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    /**
+     * Render a square PNG program logo for Google Wallet matching the shop logo (or ThreeDigits fallback).
+     */
+    public function renderGoogleProgramLogoPng(LoyaltyCard $card, int $width = 320, int $height = 320): string
+    {
+        $tmpFile = storage_path('app/wallet/tmp/logo-' . Str::uuid() . '.png');
+        File::ensureDirectoryExists(dirname($tmpFile));
+
+        try {
+            $sourceImage = $this->resolveShopLogoFilePath($card);
+            $this->writeResizedPng($sourceImage, $tmpFile, $width, $height);
+
+            return (string) file_get_contents($tmpFile);
+        } finally {
+            @unlink($tmpFile);
+        }
+    }
+
+    protected function resolvePublicHttpsBase(): string
+    {
+        $base = rtrim((string) config('app.url', 'https://loylty.threedigitsoftware.com'), '/');
+        if (! str_starts_with($base, 'https://') || str_contains($base, 'localhost') || str_contains($base, '127.0.0.1')) {
+            return 'https://loylty.threedigitsoftware.com';
         }
 
-        // Ensure the LoyaltyClass exists on Google Wallet REST API before generating the Save JWT
-        if ($this->isGoogleWalletConfigured() && !app()->runningUnitTests()) {
-            $this->ensureGoogleLoyaltyClassExists($clientEmail, $privateKeyPem, $classId, $card, $logoUrl);
+        return $base;
+    }
+
+    /**
+     * Build the full Google Wallet LoyaltyObject payload mirroring every field, visual strip, color, birthday, and location of Apple Wallet.
+     */
+    public function buildGoogleLoyaltyObjectPayload(LoyaltyCard $card, string $classId, string $objectId, string $qrUrl): array
+    {
+        $required = max(1, (int) ($card->campaign?->required_purchases_count ?? 1));
+        $statusText = match ($card->reward_status) {
+            'ready' => 'REWARD READY',
+            'redeemed' => 'REDEEMED',
+            'expired' => 'EXPIRED',
+            default => 'COLLECTING',
+        };
+        $rewardDisplay = ($card->campaign?->reward_name ?? 'Free Reward') . ($card->reward_status === 'ready' ? ' ✓' : '');
+        $latestMessageLabel = $card->wallet_message_title ?: 'LATEST UPDATE';
+        $latestMessageValue = ! empty($card->wallet_message)
+            ? $card->wallet_message
+            : "Collect {$required} stamps to earn " . ($card->campaign?->reward_name ?? 'your reward') . '.';
+
+        $publicBase = $this->resolvePublicHttpsBase();
+        $versionTs = max(
+            $card->updated_at?->getTimestamp() ?? 0,
+            $card->shop?->updated_at?->getTimestamp() ?? 0,
+            1
+        );
+        $stripUrl = "{$publicBase}/card/{$card->token}/wallet/strip.png?v={$versionTs}";
+        $passUrl = str_starts_with($qrUrl, 'https://') ? $qrUrl : "{$publicBase}/card/{$card->token}";
+
+        $textModules = [
+            [
+                'id' => 'member',
+                'header' => 'MEMBER',
+                'body' => $card->customer?->name ?? 'Store Member',
+            ],
+        ];
+
+        $birthdayStr = $card->customer?->formattedBirthday();
+        if ($birthdayStr) {
+            $textModules[] = [
+                'id' => 'birthday',
+                'header' => 'BIRTHDAY',
+                'body' => $birthdayStr,
+            ];
         }
+
+        $textModules[] = [
+            'id' => 'reward_name',
+            'header' => 'REWARD',
+            'body' => $rewardDisplay,
+        ];
+        $textModules[] = [
+            'id' => 'status',
+            'header' => 'STATUS',
+            'body' => $statusText,
+        ];
+        $textModules[] = [
+            'id' => 'latest_message',
+            'header' => $latestMessageLabel,
+            'body' => $latestMessageValue,
+        ];
+        $textModules[] = [
+            'id' => 'powered_by',
+            'header' => 'POWERED BY',
+            'body' => 'ThreeDigits Loyalty',
+        ];
 
         $loyaltyObject = [
             'id' => $objectId,
@@ -297,9 +404,26 @@ class WalletPassService
             'accountId' => $card->customer?->phone ?? $card->token,
             'accountName' => $card->customer?->name ?? 'Store Member',
             'loyaltyPoints' => [
-                'label' => 'Stamps',
+                'label' => 'STAMPS',
                 'balance' => [
                     'string' => "{$card->current_stamps_count} / {$required}",
+                ],
+            ],
+            'secondaryLoyaltyPoints' => [
+                'label' => 'REWARD',
+                'balance' => [
+                    'string' => $rewardDisplay,
+                ],
+            ],
+            'heroImage' => [
+                'sourceUri' => [
+                    'uri' => $stripUrl,
+                ],
+                'contentDescription' => [
+                    'defaultValue' => [
+                        'language' => 'en-US',
+                        'value' => "{$card->shop->name} stamp progress ({$card->current_stamps_count}/{$required})",
+                    ],
                 ],
             ],
             'barcode' => [
@@ -307,22 +431,11 @@ class WalletPassService
                 'value' => $card->token,
                 'alternateText' => $card->customer?->phone ?? $card->token,
             ],
-            'textModulesData' => [
-                [
-                    'header' => 'SHOP',
-                    'body' => $card->shop->name,
-                    'id' => 'shop_name',
-                ],
-                [
-                    'header' => 'REWARD',
-                    'body' => $card->campaign->reward_name ?? 'Free Reward',
-                    'id' => 'reward_name',
-                ],
-            ],
+            'textModulesData' => $textModules,
             'linksModuleData' => [
                 'uris' => [
                     [
-                        'uri' => str_starts_with($qrUrl, 'https://') ? $qrUrl : 'https://loylty.threedigitsoftware.com/card/' . $card->token,
+                        'uri' => $passUrl,
                         'description' => 'Open Live Pass',
                         'id' => 'pass_url',
                     ],
@@ -331,9 +444,60 @@ class WalletPassService
         ];
 
         $geoLocations = $this->resolveGoogleLocations($card);
-        if (!empty($geoLocations)) {
+        if (! empty($geoLocations)) {
             $loyaltyObject['locations'] = $geoLocations;
         }
+
+        return $loyaltyObject;
+    }
+
+    /**
+     * Build the Google Wallet "Save to Google Wallet" URL (https://pay.google.com/gp/v/save/{jwt})
+     * signed with RS256.
+     */
+    public function generateGoogleWalletSaveUrl(LoyaltyCard $card, string $qrUrl): string
+    {
+        $issuerId = config('services.wallet.google_issuer_id') ?: '3388000000022222222';
+        $classSuffix = preg_replace('/[^a-zA-Z0-9_.-]/', '_', config('services.wallet.google_class_suffix', 'threedigits_loyalty_pass'));
+        $classId = "{$issuerId}.{$classSuffix}_{$card->shop_id}";
+        $objectId = "{$issuerId}.card_{$card->id}_" . preg_replace('/[^a-zA-Z0-9_.-]/', '', $card->token);
+
+        [$clientEmail, $privateKeyPem] = $this->resolveGoogleServiceAccountCredentials();
+
+        $publicBase = $this->resolvePublicHttpsBase();
+        $shopLogoVer = $card->shop?->updated_at?->getTimestamp() ?? 1;
+        $logoUrl = "{$publicBase}/card/{$card->token}/wallet/logo.png?v={$shopLogoVer}";
+
+        // Ensure the LoyaltyClass exists and has latest colors/logo/locations on Google Wallet REST API
+        if ($this->isGoogleWalletConfigured() && ! app()->runningUnitTests()) {
+            $this->ensureGoogleLoyaltyClassExists($clientEmail, $privateKeyPem, $classId, $card, $logoUrl);
+        }
+
+        $loyaltyClass = [
+            'id' => $classId,
+            'issuerName' => $card->shop->name ?: 'ThreeDigits Loyalty',
+            'programName' => $card->campaign?->name ?? ($card->shop->name . ' Loyalty Card'),
+            'programLogo' => [
+                'sourceUri' => [
+                    'uri' => $logoUrl,
+                ],
+                'contentDescription' => [
+                    'defaultValue' => [
+                        'language' => 'en-US',
+                        'value' => $card->shop->name ?: 'ThreeDigits Loyalty',
+                    ],
+                ],
+            ],
+            'hexBackgroundColor' => $card->shop->resolvedCardBgColor(),
+            'reviewStatus' => 'UNDER_REVIEW',
+        ];
+
+        $geoLocations = $this->resolveGoogleLocations($card);
+        if (! empty($geoLocations)) {
+            $loyaltyClass['locations'] = $geoLocations;
+        }
+
+        $loyaltyObject = $this->buildGoogleLoyaltyObjectPayload($card, $classId, $objectId, $qrUrl);
 
         $claims = [
             'iss' => $clientEmail,
@@ -342,6 +506,7 @@ class WalletPassService
             'iat' => time(),
             'origins' => [],
             'payload' => [
+                'loyaltyClasses' => [$loyaltyClass],
                 'loyaltyObjects' => [$loyaltyObject],
             ],
         ];
@@ -673,22 +838,21 @@ class WalletPassService
             }
 
             $issuerId = config('services.wallet.google_issuer_id');
+            $classSuffix = preg_replace('/[^a-zA-Z0-9_.-]/', '_', config('services.wallet.google_class_suffix', 'threedigits_loyalty_pass'));
+            $classId = "{$issuerId}.{$classSuffix}_{$card->shop_id}";
             $objectId = "{$issuerId}.card_{$card->id}_" . preg_replace('/[^a-zA-Z0-9_.-]/', '', $card->token);
-            $required = max(1, (int) ($card->campaign->required_purchases_count ?? 1));
 
             $objectUrl = "https://walletobjects.googleapis.com/walletobjects/v1/loyaltyObject/{$objectId}";
+            $qrUrl = route('loyalty-card.show', $card->token);
+            $fullPayload = $this->buildGoogleLoyaltyObjectPayload($card, $classId, $objectId, $qrUrl);
 
             $patchPayload = [
-                'loyaltyPoints' => [
-                    'label' => 'Stamps',
-                    'balance' => [
-                        'string' => "{$card->current_stamps_count} / {$required}",
-                    ],
-                ],
+                'loyaltyPoints' => $fullPayload['loyaltyPoints'],
+                'secondaryLoyaltyPoints' => $fullPayload['secondaryLoyaltyPoints'],
+                'heroImage' => $fullPayload['heroImage'],
+                'textModulesData' => $fullPayload['textModulesData'],
+                'locations' => $fullPayload['locations'] ?? [],
             ];
-
-            $geoLocations = $this->resolveGoogleLocations($card);
-            $patchPayload['locations'] = $geoLocations;
 
             $patch = Http::withToken($accessToken)->timeout(8)->patch($objectUrl, $patchPayload);
 

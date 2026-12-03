@@ -128,6 +128,64 @@
             border-color: rgba(148, 163, 184, 0.3);
             color: inherit;
         }
+        .td-phone-ac-wrap {
+            position: relative;
+        }
+        .td-phone-ac-input {
+            width: 100%;
+            padding: 0.68rem 0.9rem;
+            border-radius: 10px;
+            border: 1px solid rgba(148, 163, 184, 0.35);
+            background: transparent;
+            color: inherit;
+            font-size: 0.92rem;
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .td-phone-ac-input:focus {
+            border-color: #743EE2;
+            box-shadow: 0 0 0 3px rgba(116, 62, 226, 0.16);
+        }
+        .td-phone-ac-dropdown {
+            position: absolute;
+            top: calc(100% + 6px);
+            left: 0;
+            right: 0;
+            z-index: 40;
+            background: #ffffff;
+            color: #0f172a;
+            border: 1px solid #cbd5e1;
+            border-radius: 14px;
+            box-shadow: 0 18px 38px -10px rgba(15, 23, 42, 0.35);
+            max-height: 290px;
+            overflow-y: auto;
+        }
+        .dark .td-phone-ac-dropdown {
+            background: #111827;
+            color: #f8fafc;
+            border-color: rgba(148, 163, 184, 0.25);
+        }
+        .td-phone-ac-item {
+            width: 100%;
+            border: none;
+            background: transparent;
+            color: inherit;
+            text-align: start;
+            padding: 0.7rem 0.9rem;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.75rem;
+            cursor: pointer;
+            border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+            transition: background 0.12s ease;
+        }
+        .td-phone-ac-item:last-child {
+            border-bottom: none;
+        }
+        .td-phone-ac-item:hover {
+            background: rgba(116, 62, 226, 0.1);
+        }
     </style>
 
     <div class="td-pos-grid">
@@ -143,6 +201,62 @@
 
                 <form wire:submit.prevent="lookup" style="display: flex; flex-direction: column; gap: 1rem;">
                     {{ $this->form }}
+
+                    {{-- Live Autocomplete Phone / Customer Name Search --}}
+                    <div class="td-phone-ac-wrap"
+                         x-data="{ open: false }"
+                         @click.outside="open = false"
+                         @keydown.escape.window="open = false">
+                        <label for="pos-phone-search" style="display: block; font-size: 0.86rem; font-weight: 700; margin-bottom: 0.4rem;">
+                            {{ $isAr ? 'أو ابحث برقم الجوال أو اسم العميل' : 'Or Search by Phone or Customer Name' }}
+                        </label>
+
+                        <input id="pos-phone-search"
+                               type="text"
+                               dir="auto"
+                               autocomplete="off"
+                               wire:model.live.debounce.180ms="phone"
+                               @focus="open = true"
+                               @input="open = true"
+                               placeholder="{{ $isAr ? 'اكتب جزءاً من رقم الجوال (مثلاً 944...) أو اسم العميل' : 'Type part of phone (e.g. 944...) or customer name' }}"
+                               class="td-phone-ac-input">
+
+                        <div style="font-size: 0.76rem; color: #94a3b8; margin-top: 0.3rem;">
+                            {{ $isAr ? 'اختر العميل مباشرة من القائمة المنسدلة بالأسفل لفتح بطاقته فوراً.' : 'Select a matching customer below to load their card instantly.' }}
+                        </div>
+
+                        @php $suggestions = $this->phoneSuggestions; @endphp
+                        <div x-show="open" x-cloak class="td-phone-ac-dropdown">
+                            @forelse($suggestions as $item)
+                                <button type="button"
+                                        wire:key="ac-card-{{ $item['card_id'] }}"
+                                        wire:click="selectCard({{ $item['card_id'] }})"
+                                        @click="open = false"
+                                        class="td-phone-ac-item">
+                                    <div style="min-width: 0;">
+                                        <div style="font-weight: 800; font-size: 0.9rem;">
+                                            {{ $item['name'] }}
+                                            @if($item['is_birthday'])
+                                                <span title="Birthday Today">🎂</span>
+                                            @endif
+                                        </div>
+                                        <div style="font-size: 0.78rem; color: #64748b; margin-top: 0.1rem;">
+                                            <span dir="ltr" style="unicode-bidi: isolate; font-weight: 700;">{{ $item['phone'] }}</span>
+                                            · {{ $item['campaign'] }}
+                                        </div>
+                                    </div>
+
+                                    <span style="padding: 0.22rem 0.6rem; border-radius: 999px; font-size: 0.74rem; font-weight: 800; white-space: nowrap; {{ $item['is_ready'] ? 'background: rgba(16, 185, 129, 0.16); color: #059669;' : 'background: rgba(116, 62, 226, 0.14); color: #743EE2;' }}">
+                                        {{ $item['is_ready'] ? ($isAr ? '✓ جاهزة' : '✓ Ready') : $item['stamps'] }}
+                                    </span>
+                                </button>
+                            @empty
+                                <div style="padding: 0.85rem 1rem; font-size: 0.82rem; color: #94a3b8; text-align: center;">
+                                    {{ $isAr ? 'لا يوجد عملاء مطابقون في متجرك.' : 'No matching customers in your shop.' }}
+                                </div>
+                            @endforelse
+                        </div>
+                    </div>
 
                     <button type="submit" wire:loading.attr="disabled" class="td-btn td-btn-primary" style="width: 100%;">
                         <span wire:loading.remove wire:target="lookup,searchCard,searchCardByPhone">
@@ -189,6 +303,12 @@
                                 <div style="font-size: 0.86rem; color: #94a3b8;">
                                     <span dir="ltr" style="unicode-bidi: isolate;">{{ $scannedCard->customer->phone }}</span>
                                     · {{ $scannedCard->campaign->name }}
+                                    @if($scannedCard->customer?->formattedBirthday())
+                                        · 🎂 <span dir="ltr" style="unicode-bidi: isolate;">{{ $scannedCard->customer->formattedBirthday() }}</span>
+                                        @if($scannedCard->customer->isBirthdayToday())
+                                            <strong style="color: #10b981;">({{ $isAr ? 'عيد ميلاده اليوم! 🎉' : 'Birthday Today! 🎉' }})</strong>
+                                        @endif
+                                    @endif
                                 </div>
                             </div>
                         </div>

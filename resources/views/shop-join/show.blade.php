@@ -713,32 +713,42 @@
                 </div>
 
                 <div class="input-group">
+                    <label class="input-label" for="birthday">{{ $isAr ? 'تاريخ الميلاد (اختياري — لمكافأة يوم ميلادك 🎂)' : 'Birthday (optional — for birthday rewards 🎂)' }}</label>
+                    <div class="input-wrapper">
+                        <span class="input-icon">🎂</span>
+                        <input
+                            id="birthday"
+                            name="birthday"
+                            type="date"
+                            dir="ltr"
+                            max="{{ now()->toDateString() }}"
+                            min="1920-01-01"
+                            class="text-field"
+                            style="color-scheme: dark;"
+                            value="{{ old('birthday') }}"
+                            autocomplete="bday"
+                            onchange="updateLivePass()"
+                            oninput="updateLivePass()"
+                        >
+                    </div>
+                    @error('birthday') <div class="error-msg">{{ $message }}</div> @enderror
+                </div>
+
+                <div class="input-group">
                     <label class="input-label" for="phone">{{ $isAr ? 'رقم الجوال' : 'Phone Number' }}</label>
                     @php
-                        $countries = [
-                            ['code' => '+963', 'label' => '🇸🇾 +963'],
-                            ['code' => '+90',  'label' => '🇹🇷 +90'],
-                            ['code' => '+961', 'label' => '🇱🇧 +961'],
-                            ['code' => '+962', 'label' => '🇯🇴 +962'],
-                            ['code' => '+966', 'label' => '🇸🇦 +966'],
-                            ['code' => '+971', 'label' => '🇦🇪 +971'],
-                            ['code' => '+964', 'label' => '🇮🇶 +964'],
-                            ['code' => '+20',  'label' => '🇪🇬 +20'],
-                            ['code' => '+965', 'label' => '🇰🇼 +965'],
-                            ['code' => '+974', 'label' => '🇶🇦 +974'],
-                            ['code' => '+968', 'label' => '🇴🇲 +968'],
-                            ['code' => '+973', 'label' => '🇧🇭 +973'],
-                            ['code' => '+49',  'label' => '🇩🇪 +49'],
-                            ['code' => '+44',  'label' => '🇬🇧 +44'],
-                            ['code' => '+1',   'label' => '🇺🇸 +1'],
-                        ];
+                        $countryRules = \App\Support\PhoneMask::countries();
                         $selectedCode = old('country_code', '+963');
+                        if (! isset($countryRules[$selectedCode])) {
+                            $selectedCode = '+963';
+                        }
+                        $initialRule = $countryRules[$selectedCode];
                     @endphp
-                    <div class="phone-combo">
-                        <select id="country_code" name="country_code" class="country-select" aria-label="{{ $isAr ? 'رمز الدولة' : 'Country code' }}" onchange="updateLivePass()">
-                            @foreach($countries as $country)
-                                <option value="{{ $country['code'] }}" {{ $selectedCode === $country['code'] ? 'selected' : '' }}>
-                                    {{ $country['label'] }}
+                    <div class="phone-combo" id="phone-combo-box">
+                        <select id="country_code" name="country_code" class="country-select" aria-label="{{ $isAr ? 'رمز الدولة' : 'Country code' }}" onchange="onCountryCodeChange()">
+                            @foreach($countryRules as $code => $rule)
+                                <option value="{{ $code }}" {{ $selectedCode === $code ? 'selected' : '' }}>
+                                    {{ $rule['label'] }}
                                 </option>
                             @endforeach
                         </select>
@@ -747,18 +757,23 @@
                             name="phone"
                             type="tel"
                             inputmode="numeric"
-                            pattern="[0-9]{7,15}"
+                            maxlength="{{ strlen($initialRule['mask']) }}"
                             class="phone-digits-input"
                             value="{{ old('phone') }}"
                             required
                             autocomplete="tel-national"
-                            placeholder="9XX XXX XXX"
-                            oninput="this.value = this.value.replace(/[^0-9]/g, ''); updateLivePass();"
+                            placeholder="{{ $initialRule['mask'] }}"
+                            oninput="formatPhoneByMask(this)"
                         >
                     </div>
-                    <div style="font-size: 0.74rem; color: rgba(203, 213, 225, 0.75); margin-top: 0.35rem;">
-                        {{ $isAr ? 'أدخل أرقام الجوال فقط بدون صفر في البداية (الافتراضي سوريا 963+).' : 'Enter digits only without a leading zero (Syria +963 selected by default).' }}
+                    <div id="phone-mask-hint" style="font-size: 0.74rem; color: rgba(203, 213, 225, 0.78); margin-top: 0.35rem;">
+                        @if($isAr)
+                            {{ $initialRule['name_ar'] }} ({{ $initialRule['code'] }}): أدخل {{ $initialRule['min'] === $initialRule['max'] ? $initialRule['min'] : ($initialRule['min'] . '–' . $initialRule['max']) }} أرقام بدون الصفر — التنسيق: <span dir="ltr">{{ $initialRule['mask'] }}</span>
+                        @else
+                            {{ $initialRule['name_en'] }} ({{ $initialRule['code'] }}): Enter {{ $initialRule['min'] === $initialRule['max'] ? $initialRule['min'] : ($initialRule['min'] . '–' . $initialRule['max']) }} digits without leading zero — format: {{ $initialRule['mask'] }}
+                        @endif
                     </div>
+                    <div id="phone-client-error" class="error-msg" style="display: none;"></div>
                     @error('phone') <div class="error-msg">{{ $message }}</div> @enderror
                 </div>
 
@@ -900,28 +915,129 @@
 </div>
 
 <script>
+    const COUNTRY_PHONE_RULES = @json(\App\Support\PhoneMask::countries());
+    const IS_AR = @json($isAr);
+
+    function getActiveRule() {
+        const codeSelect = document.getElementById('country_code');
+        const code = codeSelect ? codeSelect.value : '+963';
+        return COUNTRY_PHONE_RULES[code] || COUNTRY_PHONE_RULES['+963'];
+    }
+
+    function applyMaskPattern(rawDigits, rule) {
+        let digits = rawDigits.replace(/\D+/g, '');
+        const codeDigits = rule.code.replace('+', '');
+        if (digits.startsWith(codeDigits) && digits.length > rule.max) {
+            digits = digits.slice(codeDigits.length);
+        }
+        digits = digits.replace(/^0+/, '').slice(0, rule.max);
+
+        // Apply space grouping from mask pattern (where any non-space char represents a digit slot)
+        const pattern = rule.mask;
+        let formatted = '';
+        let dIdx = 0;
+        for (let i = 0; i < pattern.length && dIdx < digits.length; i++) {
+            if (pattern[i] === ' ') {
+                formatted += ' ';
+            } else {
+                formatted += digits[dIdx++];
+            }
+        }
+        if (dIdx < digits.length) {
+            formatted += digits.slice(dIdx);
+        }
+        return formatted;
+    }
+
+    function formatPhoneByMask(input) {
+        const rule = getActiveRule();
+        input.value = applyMaskPattern(input.value, rule);
+        const errEl = document.getElementById('phone-client-error');
+        if (errEl) errEl.style.display = 'none';
+        updateLivePass();
+    }
+
+    function onCountryCodeChange() {
+        const rule = getActiveRule();
+        const input = document.getElementById('phone');
+        const hint = document.getElementById('phone-mask-hint');
+        if (input) {
+            input.placeholder = rule.mask;
+            input.maxLength = rule.mask.length;
+            if (input.value) {
+                input.value = applyMaskPattern(input.value, rule);
+            }
+        }
+        if (hint) {
+            const lenText = rule.min === rule.max ? String(rule.min) : (rule.min + '–' + rule.max);
+            hint.innerHTML = IS_AR
+                ? `${rule.name_ar} (${rule.code}): أدخل ${lenText} أرقام بدون الصفر — التنسيق: <span dir="ltr">${rule.mask}</span>`
+                : `${rule.name_en} (${rule.code}): Enter ${lenText} digits without leading zero — format: ${rule.mask}`;
+        }
+        const errEl = document.getElementById('phone-client-error');
+        if (errEl) errEl.style.display = 'none';
+        updateLivePass();
+    }
+
     function updateLivePass() {
         const nameInput = document.getElementById('name');
         const phoneInput = document.getElementById('phone');
+        const bdayInput = document.getElementById('birthday');
         const codeSelect = document.getElementById('country_code');
         const target = document.getElementById('live-member-line');
         if (!target) return;
 
         const nameVal = nameInput ? nameInput.value.trim() : '';
-        const digitsVal = phoneInput ? phoneInput.value.replace(/^0+/, '').trim() : '';
+        const digitsVal = phoneInput ? phoneInput.value.replace(/\D+/g, '').replace(/^0+/, '').trim() : '';
         const codeVal = codeSelect ? codeSelect.value : '+963';
-        const phoneVal = digitsVal ? (codeVal + ' ' + digitsVal) : '';
+        const phoneVal = digitsVal ? (codeVal + ' ' + phoneInput.value.trim()) : '';
+        const bdayVal = bdayInput && bdayInput.value ? ('🎂 ' + bdayInput.value) : '';
 
-        if (nameVal && phoneVal) {
-            target.textContent = nameVal + ' · ' + phoneVal;
-        } else if (nameVal) {
-            target.textContent = nameVal;
-        } else if (phoneVal) {
-            target.textContent = phoneVal;
-        } else {
-            target.textContent = '{{ $isAr ? "اسم العضو يظهر هنا" : "Your Name Appears Here" }}';
-        }
+        const parts = [nameVal, phoneVal, bdayVal].filter(Boolean);
+        target.textContent = parts.length > 0
+            ? parts.join(' · ')
+            : (IS_AR ? 'اسم العضو يظهر هنا' : 'Your Name Appears Here');
     }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        const phoneInput = document.getElementById('phone');
+        if (phoneInput && phoneInput.value) {
+            formatPhoneByMask(phoneInput);
+        }
+        const form = phoneInput ? phoneInput.closest('form') : null;
+        if (form && phoneInput) {
+            form.addEventListener('submit', function (e) {
+                const rule = getActiveRule();
+                const digits = phoneInput.value.replace(/\D+/g, '').replace(/^0+/, '');
+                const errEl = document.getElementById('phone-client-error');
+                const lenText = rule.min === rule.max ? String(rule.min) : (rule.min + '–' + rule.max);
+
+                if (digits.length < rule.min || digits.length > rule.max) {
+                    e.preventDefault();
+                    if (errEl) {
+                        errEl.textContent = IS_AR
+                            ? `يرجى إدخال رقم جوال صحيح لـ ${rule.name_ar} مكوّن من ${lenText} أرقام (${rule.mask}).`
+                            : `Please enter a valid ${rule.name_en} mobile number (${lenText} digits: ${rule.mask}).`;
+                        errEl.style.display = 'block';
+                    }
+                    phoneInput.focus();
+                    return;
+                }
+
+                if (rule.starts_with && rule.starts_with.length > 0 && !rule.starts_with.includes(digits[0])) {
+                    e.preventDefault();
+                    const prefixes = rule.starts_with.join('/');
+                    if (errEl) {
+                        errEl.textContent = IS_AR
+                            ? `رقم الجوال في ${rule.name_ar} يجب أن يبدأ بـ ${prefixes} (${rule.mask}).`
+                            : `${rule.name_en} mobile numbers must start with ${prefixes} (${rule.mask}).`;
+                        errEl.style.display = 'block';
+                    }
+                    phoneInput.focus();
+                }
+            });
+        }
+    });
 
     function toggleQrModal() {
         const modal = document.getElementById('qr-modal');

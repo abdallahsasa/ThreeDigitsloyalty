@@ -2,7 +2,6 @@
 
 namespace App\Filament\Shop\Pages;
 
-use App\Models\Customer;
 use App\Models\LoyaltyCard;
 use App\Services\RewardLogicService;
 use Exception;
@@ -14,6 +13,7 @@ use Filament\Forms\Contracts\HasForms;
 use Filament\Notifications\Notification;
 use Filament\Pages\Page;
 use Filament\Schemas\Schema;
+use Livewire\Attributes\Url;
 
 class QRScanner extends Page implements HasForms
 {
@@ -39,7 +39,7 @@ class QRScanner extends Page implements HasForms
 
     public ?LoyaltyCard $scannedCard = null;
 
-    #[\Livewire\Attributes\Url(as: 'onboarding')]
+    #[Url(as: 'onboarding')]
     public bool $fromOnboarding = false;
 
     public function mount(): void
@@ -61,16 +61,80 @@ class QRScanner extends Page implements HasForms
                             ->icon('heroicon-m-magnifying-glass')
                             ->action(fn () => $this->searchCard())
                     ),
-                TextInput::make('phone')
-                    ->label(__('Or Search by Phone'))
-                    ->placeholder('+963 / +966 ...')
-                    ->helperText(__('Enter the customer phone number.'))
-                    ->suffixAction(
-                        Action::make('searchByPhone')
-                            ->icon('heroicon-m-magnifying-glass')
-                            ->action(fn () => $this->searchCardByPhone())
-                    ),
             ]);
+    }
+
+    /**
+     * Live autocomplete suggestions for the Shop Owner's phone/name search box.
+     *
+     * @return array<int, array{card_id: int, name: string, phone: string, campaign: string, stamps: string, is_ready: bool, is_birthday: bool}>
+     */
+    public function getPhoneSuggestionsProperty(): array
+    {
+        $tenant = Filament::getTenant();
+        if (! $tenant) {
+            return [];
+        }
+
+        $rawQuery = trim((string) $this->phone);
+        $digitsOnly = ltrim((string) preg_replace('/\D+/', '', $rawQuery), '0');
+
+        $cardsQuery = LoyaltyCard::with(['customer', 'campaign'])
+            ->where('shop_id', $tenant->id);
+
+        if ($rawQuery !== '') {
+            $cardsQuery->whereHas('customer', function ($q) use ($rawQuery, $digitsOnly) {
+                $q->where('phone', 'like', "%{$rawQuery}%")
+                    ->orWhere('name', 'like', "%{$rawQuery}%");
+
+                if ($digitsOnly !== '' && strlen($digitsOnly) >= 2) {
+                    $q->orWhere('phone', 'like', "%{$digitsOnly}%");
+                }
+            });
+        }
+
+        return $cardsQuery
+            ->orderByDesc('last_activity_date')
+            ->orderByDesc('id')
+            ->limit(8)
+            ->get()
+            ->map(function (LoyaltyCard $card): array {
+                $req = max(1, (int) ($card->campaign?->required_purchases_count ?? 1));
+
+                return [
+                    'card_id' => $card->id,
+                    'name' => $card->customer?->name ?? 'Customer',
+                    'phone' => $card->customer?->phone ?? '',
+                    'campaign' => $card->campaign?->name ?? 'Loyalty Card',
+                    'stamps' => "{$card->current_stamps_count} / {$req}",
+                    'is_ready' => $card->reward_status === 'ready',
+                    'is_birthday' => (bool) $card->customer?->isBirthdayToday(),
+                ];
+            })
+            ->all();
+    }
+
+    public function selectCard(int $cardId): void
+    {
+        $tenant = Filament::getTenant();
+        if (! $tenant) {
+            return;
+        }
+
+        $card = LoyaltyCard::with([
+            'customer',
+            'campaign',
+            'transactions' => fn ($q) => $q->with('branch')->latest()->take(5),
+        ])
+            ->where('shop_id', $tenant->id)
+            ->find($cardId);
+
+        if (! $card) {
+            return;
+        }
+
+        $this->scannedCard = $card;
+        $this->phone = $card->customer?->phone ?? '';
     }
 
     public function lookup(): void
@@ -95,7 +159,7 @@ class QRScanner extends Page implements HasForms
 
     public function searchCard(): void
     {
-        if (!filled($this->token)) {
+        if (! filled($this->token)) {
             return;
         }
 
@@ -112,7 +176,7 @@ class QRScanner extends Page implements HasForms
             ->where('shop_id', $tenant->id)
             ->first();
 
-        if (!$this->scannedCard) {
+        if (! $this->scannedCard) {
             Notification::make()
                 ->title(app()->getLocale() === 'ar' ? 'لم يتم العثور على البطاقة' : 'Card not found')
                 ->danger()
@@ -127,35 +191,34 @@ class QRScanner extends Page implements HasForms
 
     public function searchCardByPhone(): void
     {
-        if (!filled($this->phone)) {
+        if (! filled($this->phone)) {
             return;
         }
 
         $tenant = Filament::getTenant();
-        $phone = trim((string) $this->phone);
-
-        $customer = Customer::where('phone', $phone)->first();
-        if (!$customer) {
-            Notification::make()
-                ->title(app()->getLocale() === 'ar' ? 'لم يتم العثور على العميل' : 'Customer not found')
-                ->danger()
-                ->send();
-
-            return;
-        }
+        $rawPhone = trim((string) $this->phone);
+        $digitsOnly = ltrim((string) preg_replace('/\D+/', '', $rawPhone), '0');
 
         $this->scannedCard = LoyaltyCard::with(['customer', 'campaign', 'transactions' => fn ($q) => $q->with('branch')->latest()->take(5)])
-            ->where('customer_id', $customer->id)
             ->where('shop_id', $tenant->id)
+            ->whereHas('customer', function ($q) use ($rawPhone, $digitsOnly) {
+                $q->where('phone', $rawPhone)
+                    ->orWhere('phone', 'like', "%{$rawPhone}%");
+
+                if ($digitsOnly !== '' && strlen($digitsOnly) >= 4) {
+                    $q->orWhere('phone', 'like', "%{$digitsOnly}%");
+                }
+            })
             ->latest()
             ->first();
 
-        if (!$this->scannedCard) {
+        if (! $this->scannedCard) {
             Notification::make()
-                ->title(app()->getLocale() === 'ar' ? 'لا توجد بطاقة نشطة لهذا العميل في متجرك' : 'Customer has no active cards in this shop')
+                ->title(app()->getLocale() === 'ar' ? 'لم يتم العثور على بطاقة لهذا الرقم في متجرك' : 'No active card found for this phone number in your shop')
                 ->danger()
                 ->send();
         } else {
+            $this->phone = $this->scannedCard->customer?->phone ?? $this->phone;
             Notification::make()
                 ->title(app()->getLocale() === 'ar' ? 'تم تحميل البطاقة بنجاح' : 'Card loaded successfully')
                 ->success()
@@ -165,7 +228,7 @@ class QRScanner extends Page implements HasForms
 
     public function addPurchase(RewardLogicService $service): void
     {
-        if (!$this->scannedCard) {
+        if (! $this->scannedCard) {
             return;
         }
 
@@ -195,7 +258,7 @@ class QRScanner extends Page implements HasForms
 
     public function redeemReward(RewardLogicService $service): void
     {
-        if (!$this->scannedCard) {
+        if (! $this->scannedCard) {
             return;
         }
 

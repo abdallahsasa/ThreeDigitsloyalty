@@ -516,6 +516,12 @@
                         @if($card->customer?->phone)
                             · <span dir="ltr" style="unicode-bidi: isolate;">{{ $card->customer->phone }}</span>
                         @endif
+                        @if($card->customer?->formattedBirthday())
+                            <div style="margin-top: 0.2rem; font-size: 0.75rem; opacity: 0.92;">
+                                🎂 {{ $isAr ? 'تاريخ الميلاد:' : 'Birthday:' }}
+                                <span dir="ltr" style="unicode-bidi: isolate; font-weight: 700;">{{ $card->customer->formattedBirthday() }}</span>
+                            </div>
+                        @endif
                     </div>
                 </div>
             </div>

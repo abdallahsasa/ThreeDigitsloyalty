@@ -60,6 +60,30 @@ class LoyaltyCardController extends Controller
         return redirect()->away($saveUrl);
     }
 
+    public function walletStripImage(string $token, WalletPassService $walletService)
+    {
+        $card = $this->findCardByToken($token);
+        $pngBinary = $walletService->renderStampStripPng($card, 1032, 336);
+
+        return response($pngBinary, 200, [
+            'Content-Type' => 'image/png',
+            'Content-Length' => strlen($pngBinary),
+            'Cache-Control' => 'public, max-age=60',
+        ]);
+    }
+
+    public function walletLogoImage(string $token, WalletPassService $walletService)
+    {
+        $card = $this->findCardByToken($token);
+        $pngBinary = $walletService->renderGoogleProgramLogoPng($card, 320, 320);
+
+        return response($pngBinary, 200, [
+            'Content-Type' => 'image/png',
+            'Content-Length' => strlen($pngBinary),
+            'Cache-Control' => 'public, max-age=300',
+        ]);
+    }
+
     protected function findCardByToken(string $token): LoyaltyCard
     {
         $card = LoyaltyCard::withoutGlobalScopes()
