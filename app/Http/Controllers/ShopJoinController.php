@@ -6,6 +6,7 @@ use App\Mail\CustomerWelcomeMail;
 use App\Models\Customer;
 use App\Models\LoyaltyCampaign;
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\Shop;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Mail;
@@ -123,7 +124,7 @@ class ShopJoinController extends Controller
             ]);
         }
 
-        $card = LoyaltyCard::withoutGlobalScopes()->firstOrCreate(
+        $card = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)->firstOrCreate(
             [
                 'customer_id' => $customer->id,
                 'shop_id' => $shop->id,
@@ -137,15 +138,11 @@ class ShopJoinController extends Controller
             ]
         );
 
-        if ($card->trashed()) {
-            $card->restore();
-        }
-
         $card->setRelation('campaign', $campaign);
         $card->setRelation('shop', $shop);
         $card->setRelation('customer', $customer);
 
-        if ($card->wasRecentlyCreated && LoyaltyCard::withoutGlobalScopes()->where('shop_id', $shop->id)->count() === 1) {
+        if ($card->wasRecentlyCreated && LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)->where('shop_id', $shop->id)->count() === 1) {
             app(\App\Services\FunnelTracker::class)->track('first_customer_card_issued', ['shop_id' => $shop->id]);
         }
 

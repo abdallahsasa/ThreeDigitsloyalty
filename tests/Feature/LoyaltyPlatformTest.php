@@ -761,7 +761,9 @@ class LoyaltyPlatformTest extends TestCase
 
         $this->assertDatabaseHas('customers', ['id' => $customer->id, 'deleted_at' => null]);
 
-        // Soft-delete again and test re-joining via POST /join/{shop}
+        // Soft-delete both customer and card, then re-join via POST /join/{shop}:
+        // must restore the customer (unique phone) and issue a BRAND-NEW card (0 stamps, new token),
+        // NOT resurrect the deleted card with its old stamps/token.
         $customer->delete();
         $existingCard->delete();
 
@@ -771,9 +773,24 @@ class LoyaltyPlatformTest extends TestCase
             'phone' => '+966550001122',
         ]);
 
-        $response->assertRedirect(route('loyalty-card.show', ['token' => $existingCard->token, 'joined' => 1]));
+        $newCard = LoyaltyCard::withoutGlobalScope(\App\Models\Scopes\ShopIsolationScope::class)
+            ->where('customer_id', $customer->id)
+            ->where('shop_id', $shop->id)
+            ->firstOrFail();
 
-        $this->get(route('loyalty-card.show', ['token' => $existingCard->token, 'joined' => 1]))
+        $this->assertNotSame($existingCard->id, $newCard->id);
+        $this->assertNotSame($existingCard->token, $newCard->token);
+        $this->assertSame(0, (int) $newCard->current_stamps_count);
+        $this->assertSame('not_ready', $newCard->reward_status);
+        $this->assertSoftDeleted('loyalty_cards', ['id' => $existingCard->id]);
+
+        // Old deleted card URL must return 404
+        $this->get(route('loyalty-card.show', ['token' => $existingCard->token]))
+            ->assertStatus(404);
+
+        $response->assertRedirect(route('loyalty-card.show', ['token' => $newCard->token, 'joined' => 1]));
+
+        $this->get(route('loyalty-card.show', ['token' => $newCard->token, 'joined' => 1]))
             ->assertStatus(200)
             ->assertSee('Restored Customer')
             ->assertSee('+966550001122');

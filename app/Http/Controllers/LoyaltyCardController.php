@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\LoyaltyCard;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Services\WalletPassService;
 
 class LoyaltyCardController extends Controller
@@ -86,7 +87,7 @@ class LoyaltyCardController extends Controller
 
     protected function findCardByToken(string $token): LoyaltyCard
     {
-        $card = LoyaltyCard::withoutGlobalScopes()
+        $card = LoyaltyCard::withoutGlobalScope(ShopIsolationScope::class)
             ->with([
                 'customer' => fn ($query) => $query->withTrashed(),
                 'shop' => fn ($query) => $query->withTrashed(),
@@ -98,7 +99,7 @@ class LoyaltyCardController extends Controller
         abort_if(! $card->shop || $card->shop->trashed(), 404);
 
         // Auto-heal soft-deleted customer if an active card is opened (e.g. re-joined before restore fix)
-        if (! $card->trashed() && $card->customer && $card->customer->trashed()) {
+        if ($card->customer && $card->customer->trashed()) {
             $card->customer->restore();
         }
 
