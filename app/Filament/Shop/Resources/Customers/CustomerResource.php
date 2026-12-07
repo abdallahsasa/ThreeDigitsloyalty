@@ -9,10 +9,12 @@ use App\Filament\Shop\Resources\Customers\Schemas\CustomerForm;
 use App\Filament\Shop\Resources\Customers\Tables\CustomersTable;
 use App\Models\Customer;
 use BackedEnum;
+use Filament\Facades\Filament;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Support\Icons\Heroicon;
 use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
 
 class CustomerResource extends Resource
 {
@@ -35,6 +37,18 @@ class CustomerResource extends Resource
     public static function getPluralModelLabel(): string
     {
         return __('Customers');
+    }
+
+    public static function getEloquentQuery(): Builder
+    {
+        $query = parent::getEloquentQuery();
+        $shopId = Filament::getTenant()?->id ?? auth()->user()?->shop_id;
+
+        if (! $shopId) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->forShop((int) $shopId);
     }
 
 

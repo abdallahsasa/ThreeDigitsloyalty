@@ -3,7 +3,9 @@
 namespace App\Policies;
 
 use App\Models\Customer;
+use App\Models\Scopes\ShopIsolationScope;
 use App\Models\User;
+use Filament\Facades\Filament;
 
 class CustomerPolicy
 {
@@ -14,9 +16,11 @@ class CustomerPolicy
 
     public function view(User $user, Customer $customer): bool
     {
-        // Actually Customer is global, but relation via LoyaltyCards defines if shop has access.
-        // For simplicity, if they can viewAny, they can view.
-        return $user->hasRole('Shop Owner') || $user->hasRole('Cashier');
+        if (! ($user->hasRole('Shop Owner') || $user->hasRole('Cashier'))) {
+            return false;
+        }
+
+        return $this->belongsToUserShop($user, $customer);
     }
 
     public function create(User $user): bool
@@ -26,11 +30,25 @@ class CustomerPolicy
 
     public function update(User $user, Customer $customer): bool
     {
-        return $user->hasRole('Shop Owner');
+        return $user->hasRole('Shop Owner') && $this->belongsToUserShop($user, $customer);
     }
 
     public function delete(User $user, Customer $customer): bool
     {
-        return $user->hasRole('Shop Owner');
+        return $user->hasRole('Shop Owner') && $this->belongsToUserShop($user, $customer);
+    }
+
+    protected function belongsToUserShop(User $user, Customer $customer): bool
+    {
+        $shopId = Filament::getTenant()?->id ?? $user->shop_id;
+
+        if (! $shopId) {
+            return false;
+        }
+
+        return $customer->loyaltyCards()
+            ->withoutGlobalScope(ShopIsolationScope::class)
+            ->where('shop_id', $shopId)
+            ->exists();
     }
 }

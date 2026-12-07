@@ -17,7 +17,13 @@ class LoyaltyTransactionForm
         return $schema
             ->components([
                 Select::make('customer_id')
-                    ->relationship('customer', 'name')
+                    ->relationship(
+                        name: 'customer',
+                        titleAttribute: 'name',
+                        modifyQueryUsing: fn (Builder $query) => ($shopId = Filament::getTenant()?->id ?? auth()->user()?->shop_id)
+                            ? $query->forShop((int) $shopId)
+                            : $query->whereRaw('1 = 0')
+                    )
                     ->searchable()
                     ->preload()
                     ->required(),

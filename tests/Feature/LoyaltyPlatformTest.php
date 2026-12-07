@@ -1196,4 +1196,128 @@ class LoyaltyPlatformTest extends TestCase
         $this->assertSame($expectedNearby, $branch->fresh()->nearby_message);
         $this->assertSame($expectedNearby, $card->fresh()->wallet_message);
     }
+
+    public function test_shop_sees_only_its_own_customers_and_admin_sees_linked_shops(): void
+    {
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Super Admin']);
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Shop Owner']);
+
+        $shopA = Shop::create(['name' => 'Cedar Cafe', 'status' => 'active']);
+        $shopB = Shop::create(['name' => 'Velvet Salon', 'status' => 'active']);
+
+        $campA = LoyaltyCampaign::create([
+            'shop_id' => $shopA->id,
+            'name' => 'Cedar Stamps',
+            'required_purchases_count' => 8,
+            'reward_name' => 'Free Espresso',
+            'status' => 'active',
+        ]);
+        $campB = LoyaltyCampaign::create([
+            'shop_id' => $shopB->id,
+            'name' => 'Velvet Stamps',
+            'required_purchases_count' => 6,
+            'reward_name' => 'Free Blowout',
+            'status' => 'active',
+        ]);
+
+        $clientA = Customer::create(['name' => 'Client Alpha', 'phone' => '+966501111111', 'status' => 'active']);
+        $clientB = Customer::create(['name' => 'Client Beta', 'phone' => '+966502222222', 'status' => 'active']);
+        $clientBoth = Customer::create(['name' => 'Client Shared', 'phone' => '+966503333333', 'status' => 'active']);
+
+        LoyaltyCard::create([
+            'customer_id' => $clientA->id,
+            'shop_id' => $shopA->id,
+            'campaign_id' => $campA->id,
+            'token' => \Illuminate\Support\Str::random(32),
+            'current_stamps_count' => 1,
+            'reward_status' => 'not_ready',
+        ]);
+        LoyaltyCard::create([
+            'customer_id' => $clientB->id,
+            'shop_id' => $shopB->id,
+            'campaign_id' => $campB->id,
+            'token' => \Illuminate\Support\Str::random(32),
+            'current_stamps_count' => 2,
+            'reward_status' => 'not_ready',
+        ]);
+        LoyaltyCard::create([
+            'customer_id' => $clientBoth->id,
+            'shop_id' => $shopA->id,
+            'campaign_id' => $campA->id,
+            'token' => \Illuminate\Support\Str::random(32),
+            'current_stamps_count' => 3,
+            'reward_status' => 'not_ready',
+        ]);
+        LoyaltyCard::create([
+            'customer_id' => $clientBoth->id,
+            'shop_id' => $shopB->id,
+            'campaign_id' => $campB->id,
+            'token' => \Illuminate\Support\Str::random(32),
+            'current_stamps_count' => 4,
+            'reward_status' => 'not_ready',
+        ]);
+
+        $ownerA = User::create([
+            'name' => 'Cedar Owner',
+            'email' => 'owner@cedar.test',
+            'password' => bcrypt('password123'),
+            'shop_id' => $shopA->id,
+        ]);
+        $ownerA->assignRole('Shop Owner');
+
+        // 1. Shop A sees ONLY Client Alpha & Client Shared — NEVER Client Beta
+        $this->actingAs($ownerA);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('shop'));
+        \Filament\Facades\Filament::setTenant($shopA);
+
+        $shopAIds = \App\Filament\Shop\Resources\Customers\CustomerResource::getEloquentQuery()
+            ->pluck('customers.id')
+            ->all();
+
+        $this->assertContains($clientA->id, $shopAIds);
+        $this->assertContains($clientBoth->id, $shopAIds);
+        $this->assertNotContains($clientB->id, $shopAIds);
+
+        // Policy also blocks Owner A from viewing/updating/deleting Client Beta
+        $this->assertTrue($ownerA->can('view', $clientA));
+        $this->assertTrue($ownerA->can('update', $clientA));
+        $this->assertFalse($ownerA->can('view', $clientB));
+        $this->assertFalse($ownerA->can('update', $clientB));
+        $this->assertFalse($ownerA->can('delete', $clientB));
+
+        $this->get("/shop/{$shopA->id}/customers")
+            ->assertStatus(200)
+            ->assertSee('Client Alpha')
+            ->assertSee('Client Shared')
+            ->assertDontSee('Client Beta');
+
+        $this->get("/shop/{$shopA->id}/customers/{$clientB->id}/edit")
+            ->assertStatus(404);
+
+        // 2. Super Admin sees ALL clients and which shop(s) each client is linked to
+        $admin = User::create([
+            'name' => 'Super Admin',
+            'email' => 'superadmin-clients@threedigitsoftware.test',
+            'password' => bcrypt('password123'),
+        ]);
+        $admin->assignRole('Super Admin');
+
+        $this->flushSession();
+        $this->actingAs($admin);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+        \Filament\Facades\Filament::setTenant(null);
+
+        $this->assertEqualsCanonicalizing(
+            ['Cedar Cafe', 'Velvet Salon'],
+            $clientBoth->shops()->pluck('shops.name')->all()
+        );
+
+        $this->get('/admin/customers')
+            ->assertStatus(200)
+            ->assertSee('Client Alpha')
+            ->assertSee('Client Beta')
+            ->assertSee('Client Shared')
+            ->assertSee('Cedar Cafe')
+            ->assertSee('Velvet Salon');
+    }
 }
