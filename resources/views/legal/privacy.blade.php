@@ -10,6 +10,7 @@
 @endphp
 <html lang="{{ $locale }}" dir="{{ $isAr ? 'rtl' : 'ltr' }}">
 <head>
+    @include('partials.google-tag')
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="{{ $isAr ? 'سياسة الخصوصية لمنصة ThreeDigits Loyalty — قيد استكمال الصياغة القانونية المعتمدة قبل النشر النهائي.' : 'Privacy Policy for ThreeDigits Loyalty — awaiting owner-approved legal text prior to final publication.' }}">

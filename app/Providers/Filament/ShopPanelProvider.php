@@ -42,6 +42,10 @@ class ShopPanelProvider extends PanelProvider
                 'success' => Color::Emerald,
             ])
             ->renderHook(
+                'panels::head.start',
+                fn (): string => view('partials.google-tag')->render()
+            )
+            ->renderHook(
                 'panels::head.end',
                 function (): string {
                     $base = '<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Montserrat:wght@400;500;600;700;800&display=swap" rel="stylesheet"><style>*, body, .fi-body, button, input, select, textarea { font-family: \'Montserrat\', \'Cairo\', sans-serif !important; }</style>';
