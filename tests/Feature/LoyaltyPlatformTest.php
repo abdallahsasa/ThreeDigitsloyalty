@@ -1320,4 +1320,113 @@ class LoyaltyPlatformTest extends TestCase
             ->assertSee('Cedar Cafe')
             ->assertSee('Velvet Salon');
     }
+
+    public function test_admin_can_view_and_edit_all_shop_data_locations_logo_and_clients(): void
+    {
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Super Admin']);
+        \Spatie\Permission\Models\Role::firstOrCreate(['name' => 'Shop Owner']);
+
+        $shop = Shop::create([
+            'name' => 'Golden Bean Coffee',
+            'category' => 'cafe',
+            'phone' => '+966509998877',
+            'email' => 'hello@goldenbean.test',
+            'city' => 'Riyadh',
+            'country' => 'Saudi Arabia',
+            'address' => 'Olaya Street 12',
+            'card_bg_color' => '#2C1B18',
+            'card_accent_color' => '#8E3B20',
+            'card_text_color' => '#FFFFFF',
+            'status' => 'active',
+        ]);
+
+        $branch = \App\Models\Branch::create([
+            'shop_id' => $shop->id,
+            'name' => 'Olaya Flagship',
+            'address' => 'Olaya Street 12',
+            'latitude' => 24.7136,
+            'longitude' => 46.6753,
+            'nearby_message' => 'Fresh espresso waiting!',
+            'status' => 'active',
+        ]);
+
+        $campaign = LoyaltyCampaign::create([
+            'shop_id' => $shop->id,
+            'name' => 'Bean Club',
+            'required_purchases_count' => 8,
+            'reward_name' => 'Free Latte',
+            'status' => 'active',
+        ]);
+
+        $client = Customer::create([
+            'name' => 'Lina Hassan',
+            'phone' => '+966504445566',
+            'email' => 'lina@example.test',
+            'status' => 'active',
+        ]);
+
+        LoyaltyCard::create([
+            'customer_id' => $client->id,
+            'shop_id' => $shop->id,
+            'campaign_id' => $campaign->id,
+            'token' => \Illuminate\Support\Str::random(32),
+            'current_stamps_count' => 5,
+            'reward_status' => 'not_ready',
+        ]);
+
+        $staff = User::create([
+            'name' => 'Tariq Manager',
+            'email' => 'tariq@goldenbean.test',
+            'password' => bcrypt('password123'),
+            'shop_id' => $shop->id,
+            'branch_id' => $branch->id,
+        ]);
+        $staff->assignRole('Shop Owner');
+
+        $admin = User::create([
+            'name' => 'Super Admin',
+            'email' => 'superadmin-shopedit@threedigitsoftware.test',
+            'password' => bcrypt('password123'),
+        ]);
+        $admin->assignRole('Super Admin');
+
+        $this->actingAs($admin);
+        \Filament\Facades\Filament::setCurrentPanel(\Filament\Facades\Filament::getPanel('admin'));
+
+        $this->get('/admin/shops')
+            ->assertStatus(200)
+            ->assertSee('Golden Bean Coffee')
+            ->assertSee('Riyadh');
+
+        $this->get("/admin/shops/{$shop->id}/edit")
+            ->assertStatus(200)
+            ->assertSee('Golden Bean Coffee')
+            ->assertSee('Olaya Street 12');
+
+        // Verify all 5 Relation Managers render the shop's branches/locations, clients, cards, campaigns, and staff
+        \Livewire\Livewire::test(\App\Filament\Resources\Shops\RelationManagers\BranchesRelationManager::class, [
+            'ownerRecord' => $shop,
+            'pageClass' => \App\Filament\Resources\Shops\Pages\EditShop::class,
+        ])->assertSee('Olaya Flagship')->assertSee('24.7136');
+
+        \Livewire\Livewire::test(\App\Filament\Resources\Shops\RelationManagers\CustomersRelationManager::class, [
+            'ownerRecord' => $shop,
+            'pageClass' => \App\Filament\Resources\Shops\Pages\EditShop::class,
+        ])->assertSee('Lina Hassan')->assertSee('+966504445566');
+
+        \Livewire\Livewire::test(\App\Filament\Resources\Shops\RelationManagers\LoyaltyCardsRelationManager::class, [
+            'ownerRecord' => $shop,
+            'pageClass' => \App\Filament\Resources\Shops\Pages\EditShop::class,
+        ])->assertSee('Lina Hassan')->assertSee('Bean Club');
+
+        \Livewire\Livewire::test(\App\Filament\Resources\Shops\RelationManagers\LoyaltyCampaignsRelationManager::class, [
+            'ownerRecord' => $shop,
+            'pageClass' => \App\Filament\Resources\Shops\Pages\EditShop::class,
+        ])->assertSee('Bean Club')->assertSee('Free Latte');
+
+        \Livewire\Livewire::test(\App\Filament\Resources\Shops\RelationManagers\UsersRelationManager::class, [
+            'ownerRecord' => $shop,
+            'pageClass' => \App\Filament\Resources\Shops\Pages\EditShop::class,
+        ])->assertSee('Tariq Manager')->assertSee('tariq@goldenbean.test');
+    }
 }

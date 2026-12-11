@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Str;
 
@@ -255,6 +256,13 @@ class Shop extends Model
     public function loyaltyCards(): HasMany
     {
         return $this->hasMany(LoyaltyCard::class);
+    }
+
+    public function customers(): BelongsToMany
+    {
+        return $this->belongsToMany(Customer::class, 'loyalty_cards')
+            ->whereNull('loyalty_cards.deleted_at')
+            ->distinct();
     }
 
     public function getLogoUrlAttribute(): ?string
